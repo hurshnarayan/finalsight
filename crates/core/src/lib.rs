@@ -1,10 +1,12 @@
 //! Shared contracts and application logic for lens.
 
 mod config;
+mod shots;
 mod traits;
 
 pub use config::{Config, Hotkeys};
 pub use image::RgbaImage;
+pub use shots::{AppendShot, ShotBuffer};
 pub use traits::{Capture, MonitorId, Overlay, Rect};
 
 /// A user-facing failure from the application or one of its backends.

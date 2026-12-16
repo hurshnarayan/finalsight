@@ -4,12 +4,13 @@ Updated 2026-12-16.
 
 ## Current state
 
-- **Objective.** Finish shared contracts and configuration, then implement the shot buffer and event-driven debounce. Backend order is macOS, then experimental Wayland. X11 stays compile-only.
-- **Branch and version.** `feature/core-contracts` starts at `6268a51`, the approved foundation commit on `main`. The Cargo workspace version is `0.1.0`, unreleased.
+- **Objective.** Close out the shot buffer and event-driven debounce, then implement native macOS capture and overlay. Experimental Wayland follows macOS. X11 stays compile-only.
+- **Branch and version.** `feature/core-contracts` is at `903c429`, the approved M1 commit. The Cargo workspace version is `0.1.0`, unreleased.
 - **Complete.** M0 scaffolding, config schema, locked task recipes, canonical agent rules, build-channel smoke test, release policy, and benchmark and failure record formats. The service policy permits local or hosted solutions according to product fit and documented data handling. No service was added.
 - **Git workflow.** [AGENTS.md](AGENTS.md#git-authorization-and-authorship) requires separate authorization for each Git mutation and preserves human authorship and existing Git identity settings. Claude, Gemini and Qwen point to the same rules.
 - **M1.** The shared contracts, JSON config and hotkey defaults are implemented. First run creates `config.json` beside the binary. `lens --check` prints `no backend` and adds mock status when configured. Backend crates are still stubs.
-- **Next.** M1 is verified and ready for review. Suggested commit is `feat: add core contracts and JSON settings`. M2 follows the approved checkpoint with in-memory FIFO, dedupe and the 700 ms debounce. Hotkeys and the experimental socket are the only capture triggers.
+- **M2.** Shared core now keeps up to ten JPEGs in capture order. It handles FIFO eviction, consecutive dedupe, drop, clear and force-send. The 700 ms debounce is represented by a deadline and owns no timer. Hotkeys and the experimental socket are the only capture triggers.
+- **Next.** M2 awaits review and the approved commit `feat: buffer and debounce screenshot sessions`. M3 needs the macOS backend branch and a decision on the macOS 13 capture fallback.
 
 ## Verification
 
@@ -17,6 +18,7 @@ Updated 2026-12-16.
 - After the Git rules update, `mise exec -- just fmt-check check lint test smoke` passed using cached build artifacts. Bun verified that all three agent instruction files point to the same canonical Git sections.
 - On `feature/core-contracts`, `mise exec -- cargo check --workspace` and `mise exec -- just fmt-check check lint test smoke run --check` passed. Three config tests cover concurrent first launch, saving and reloading settings and preserving invalid input without exposing credentials.
 - A relocated release binary created defaults matching `config.schema.json`, preserved edited settings on startup, and reported mock mode. `--version` worked without creating a config. Dependency metadata lists no declared Rust minimum above 1.80. The actual Rust 1.80 build remains unverified.
+- M2 passed `mise exec -- cargo check --workspace` and `mise exec -- cargo test -p lens-core`. Seven tests passed, including five-capture coalescing, configured-capacity eviction, dedupe and cancellation after edits.
 - `mise exec -- just run --version` forwarded the flag to lens. Bun parsed both JSON schemas and verified 35 local Markdown links. Rust 1.100.1, Bun 1.4.5 and just 1.59.0 are pinned. The minimum Rust 1.80 baseline still needs verification once dependencies land.
 - Desktop focus, capture, streaming, installation and upgrade are unverified. Benchmark results are pending working capture and render paths. Startup, idle and peak memory, CPU and lifecycle costs have no baseline yet.
 

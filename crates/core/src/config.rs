@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::shots::{validate_capacity, MAX_SHOTS};
 use crate::{Error, Result};
 
 /// Settings shared by the frontend and inference worker.
@@ -58,9 +59,7 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
-        if !(1..=10).contains(&self.max_shots) {
-            return Err(Error::new("maxShots must be between 1 and 10"));
-        }
+        validate_capacity(self.max_shots)?;
         if !self.font_size.is_finite() || self.font_size <= 0.0 {
             return Err(Error::new("fontSize must be finite and positive"));
         }
@@ -134,7 +133,7 @@ impl Default for Config {
             api_key: String::new(),
             model: "gpt-4o-mini".into(),
             capture_window_bounds: true,
-            max_shots: 10,
+            max_shots: MAX_SHOTS,
             font_size: 14.0,
             opacity: 0.82,
             hotkeys: Hotkeys::default(),
