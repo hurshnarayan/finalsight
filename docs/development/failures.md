@@ -4,10 +4,10 @@ Keep each record open until the original reproduction passes and relevant regres
 
 ## FAIL-001 — macOS 13 one-shot capture API
 
-- **Status.** Unresolved for the planned macOS 13 target. Severity is release-blocking for advertised macOS 13 capture.
+- **Status.** Fallback implemented and exercised on a newer macOS release. The actual macOS 13 runtime remains unverified before advertising support.
 - **Expected.** A screenshot hotkey captures one frame on macOS 13+.
-- **Evidence.** Inspect `SCScreenshotManager.h` in the macOS SDK for `API_AVAILABLE(macos(14.0))`. The screenshot manager was introduced in macOS 14. The scaffold has no working capture implementation or runtime reproduction yet.
-- **Investigation.** A one-frame `SCStream` fallback is proposed. No fix has been implemented.
+- **Evidence.** Inspect `SCScreenshotManager.h` in the macOS SDK for `API_AVAILABLE(macos(14.0))`. The screenshot manager was introduced in macOS 14.
+- **Investigation.** A one-frame `SCStream` fallback stops the stream after reading one usable frame. The opt-in capture test exercised both implementations on the development Mac.
 - **Verification.** Capture a frame, deny permission, retry and quit on real macOS 13 hardware. Verify resources are released and the browser retains focus. Add regression coverage of runtime capability selection.
 
 ## FAIL-002 — Portal capture and memory-only shots
@@ -20,6 +20,6 @@ Keep each record open until the original reproduction passes and relevant regres
 
 ## FAIL-003 — Recorder visibility is capture-source dependent
 
-- **Status.** Platform limitation. Actual lens panel behavior is unverified until M3 and M7. Blocks claims of universal recording exclusion.
+- **Status.** Platform limitation. macOS sets the legacy window preference. Actual lens panel visibility in OBS is unverified. Blocks claims of universal recording exclusion.
 - **Evidence.** Apple calls `NSWindow.SharingType.none` legacy and unused. OBS macOS Screen Capture uses ScreenCaptureKit. Wayland full-output capture reads the composited output through the compositor. [Apple AppKit](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) · [OBS macOS Screen Capture](https://obsproject.com/kb/macos-screen-capture-source) · [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
 - **Verification.** Show the lens panel over a fullscreen browser. In OBS, record the display, then record the browser window with the applicable source. Record the OS, compositor where applicable, OBS version, source and whether the panel appears. A visible panel in Wayland full-output capture is an expected result.

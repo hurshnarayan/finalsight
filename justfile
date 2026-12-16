@@ -34,6 +34,11 @@ smoke: build build-experimental
     esac
     @if just verify-stable target/experimental/release/lens; then echo 'Stable verification accepted an experimental build' >&2; exit 1; fi
 
+# Opt-in live capture check. Requires Screen Recording access.
+[macos]
+smoke-macos:
+    cargo test --locked -p lens-capture-mac macos::tests::native_capture_returns_an_in_memory_frame -- --ignored --exact
+
 # Pass application flags directly after `run`.
 [positional-arguments]
 run *args:

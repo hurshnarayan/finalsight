@@ -2,11 +2,12 @@ use std::process::ExitCode;
 
 use lens_core::{Config, Error};
 
+#[cfg(target_os = "macos")]
+mod macos;
+
 fn main() -> ExitCode {
-    if std::env::args_os()
-        .nth(1)
-        .is_some_and(|arg| arg == "--version")
-    {
+    let arg = std::env::args_os().nth(1);
+    if arg.as_deref().is_some_and(|arg| arg == "--version") {
         let channel = if cfg!(feature = "experimental") {
             "experimental"
         } else {
@@ -16,20 +17,38 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    println!("no backend");
+    if cfg!(target_os = "macos") {
+        println!("backend: macOS");
+    } else {
+        println!("no backend");
+    }
     let config = std::env::current_exe()
         .map_err(|error| Error::new(format!("Could not find the lens executable. {error}")))
         .and_then(|exe| Config::load(&exe.with_file_name("config.json")));
-    match config {
-        Ok(config) => {
-            if config.mock {
-                println!("MOCK MODE enabled. Network disabled.");
-            }
-            ExitCode::SUCCESS
-        }
+    match config.and_then(|config| run(config, arg.as_deref().is_some_and(|arg| arg == "--check")))
+    {
+        Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("lens: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn run(config: Config, check: bool) -> lens_core::Result<()> {
+    if config.mock {
+        println!("MOCK MODE enabled. Network disabled.");
+    }
+    #[cfg(target_os = "macos")]
+    {
+        macos::run(config, check)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        if check && !cfg!(feature = "experimental") && std::env::var_os("WAYLAND_DISPLAY").is_some()
+        {
+            println!("Wayland: unadvertised in the stable build");
+        }
+        Ok(())
     }
 }

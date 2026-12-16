@@ -9,3 +9,9 @@ experimental = []
 
 [dependencies]
 lens-core = { path = "../core" }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
+objc2 = "0.6"
+lens-capture-mac = { path = "../capture-mac" }
+lens-overlay-mac = { path = "../overlay-mac" }

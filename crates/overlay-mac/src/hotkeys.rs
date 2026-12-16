@@ -1,0 +1,272 @@
+use std::cell::RefCell;
+use std::ffi::c_void;
+use std::mem::size_of;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::ptr;
+
+use lens_core::{Error, Hotkeys, Result};
+use objc2::MainThreadMarker;
+use objc2_app_kit::NSApplication;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    Capture,
+    Send,
+    DropLast,
+    NewSession,
+    Hide,
+    ToggleClickThrough,
+    Copy,
+    Quit,
+}
+
+const ACTIONS: [Action; 8] = [
+    Action::Capture,
+    Action::Send,
+    Action::DropLast,
+    Action::NewSession,
+    Action::Hide,
+    Action::ToggleClickThrough,
+    Action::Copy,
+    Action::Quit,
+];
+const SIGNATURE: u32 = u32::from_be_bytes(*b"lens");
+const NOT_HANDLED: i32 = -9874;
+type Handle = *mut c_void;
+
+#[repr(C)]
+struct EventType {
+    class: u32,
+    kind: u32,
+}
+
+#[repr(C)]
+struct HotKeyId {
+    signature: u32,
+    id: u32,
+}
+
+#[link(name = "Carbon", kind = "framework")]
+extern "C" {
+    fn GetApplicationEventTarget() -> Handle;
+    fn InstallEventHandler(
+        target: Handle,
+        callback: unsafe extern "C" fn(Handle, Handle, Handle) -> i32,
+        count: usize,
+        types: *const EventType,
+        data: Handle,
+        handler: *mut Handle,
+    ) -> i32;
+    fn RemoveEventHandler(handler: Handle) -> i32;
+    fn RegisterEventHotKey(
+        code: u32,
+        modifiers: u32,
+        id: HotKeyId,
+        target: Handle,
+        options: u32,
+        key: *mut Handle,
+    ) -> i32;
+    fn UnregisterEventHotKey(key: Handle) -> i32;
+    fn GetEventParameter(
+        event: Handle,
+        name: u32,
+        kind: u32,
+        actual_kind: *mut u32,
+        length: usize,
+        actual_length: *mut usize,
+        data: Handle,
+    ) -> i32;
+}
+
+/// Register the configured shortcuts and process them on the AppKit main loop.
+pub fn run_hotkeys<F: FnMut(Action) + 'static>(hotkeys: &Hotkeys, callback: F) -> Result<()> {
+    let main = MainThreadMarker::new().ok_or_else(|| Error::new("Hotkeys need the main thread"))?;
+    let app = NSApplication::sharedApplication(main);
+    let keys = [
+        &hotkeys.capture,
+        &hotkeys.send,
+        &hotkeys.drop_last,
+        &hotkeys.new_session,
+        &hotkeys.hide,
+        &hotkeys.toggle_click_through,
+        &hotkeys.copy,
+        &hotkeys.quit,
+    ];
+    let mut registration = Registration {
+        keys: Vec::new(),
+        handler: ptr::null_mut(),
+        callback: Some(Box::new(RefCell::new(callback))),
+    };
+    let data: Handle = registration
+        .callback
+        .as_deref()
+        .map_or(ptr::null_mut(), |callback| {
+            ptr::from_ref(callback).cast_mut().cast()
+        });
+    let event = EventType {
+        class: u32::from_be_bytes(*b"keyb"),
+        kind: 5,
+    };
+    // SAFETY: The application target belongs to the main thread. Registration owns the callback until removal.
+    let (target, status) = unsafe {
+        let target = GetApplicationEventTarget();
+        let status = InstallEventHandler(
+            target,
+            on_hotkey::<F>,
+            1,
+            &event,
+            data,
+            &mut registration.handler,
+        );
+        (target, status)
+    };
+    if status != 0 {
+        return Err(Error::new(format!(
+            "Could not install macOS hotkeys (status {status})"
+        )));
+    }
+    for (index, shortcut) in keys.into_iter().enumerate() {
+        let (code, modifiers) = parse_hotkey(shortcut)?;
+        let id = HotKeyId {
+            signature: SIGNATURE,
+            id: index as u32,
+        };
+        let mut key = ptr::null_mut();
+        // SAFETY: Target is valid on this thread, and key is writable storage for the returned handle.
+        let status = unsafe { RegisterEventHotKey(code, modifiers, id, target, 1, &mut key) };
+        if status != 0 || key.is_null() {
+            return Err(Error::new(format!(
+                "Could not register {shortcut} (macOS status {status})"
+            )));
+        }
+        registration.keys.push(key);
+    }
+    app.run();
+    Ok(())
+}
+
+struct Registration<F> {
+    keys: Vec<Handle>,
+    handler: Handle,
+    callback: Option<Box<RefCell<F>>>,
+}
+
+impl<F> Drop for Registration<F> {
+    fn drop(&mut self) {
+        for key in self.keys.drain(..) {
+            // SAFETY: Each handle came from a successful registration and is released once on the main thread.
+            let status = unsafe { UnregisterEventHotKey(key) };
+            if status != 0 {
+                eprintln!("lens: Could not unregister a hotkey (macOS status {status})");
+            }
+        }
+        if !self.handler.is_null() {
+            // SAFETY: This is the installed handler, removed on the same thread before its context is freed.
+            let status = unsafe { RemoveEventHandler(self.handler) };
+            if status != 0 {
+                eprintln!("lens: Could not remove the hotkey handler (macOS status {status})");
+                if let Some(callback) = self.callback.take() {
+                    let _ = Box::leak(callback);
+                }
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn on_hotkey<F: FnMut(Action)>(_: Handle, event: Handle, data: Handle) -> i32 {
+    let mut id = HotKeyId {
+        signature: 0,
+        id: 0,
+    };
+    // SAFETY: Carbon supplies a live event and the output buffer has the EventHotKeyID layout and size.
+    let status = unsafe {
+        GetEventParameter(
+            event,
+            u32::from_be_bytes(*b"----"),
+            u32::from_be_bytes(*b"hkid"),
+            ptr::null_mut(),
+            size_of::<HotKeyId>(),
+            ptr::null_mut(),
+            ptr::from_mut(&mut id).cast(),
+        )
+    };
+    let (0, SIGNATURE, Some(&action), Some(main)) = (
+        status,
+        id.signature,
+        ACTIONS.get(id.id as usize),
+        MainThreadMarker::new(),
+    ) else {
+        return NOT_HANDLED;
+    };
+    // SAFETY: The main-thread registration retains this RefCell until Carbon removes the handler.
+    let callback = unsafe { &*data.cast::<RefCell<F>>() };
+    let Ok(mut callback) = callback.try_borrow_mut() else {
+        return NOT_HANDLED;
+    };
+    if catch_unwind(AssertUnwindSafe(|| callback(action))).is_err() || action == Action::Quit {
+        NSApplication::sharedApplication(main).stop(None);
+    }
+    0
+}
+
+fn parse_hotkey(shortcut: &str) -> Result<(u32, u32)> {
+    let invalid = || Error::new(format!("Unsupported macOS shortcut {shortcut:?}"));
+    let normalized = shortcut.to_ascii_lowercase();
+    let (modifiers, key) = normalized.rsplit_once('+').ok_or_else(invalid)?;
+    let mut flags = 0;
+    for modifier in modifiers.split('+') {
+        flags |= match modifier.trim() {
+            "cmd" | "command" => 1 << 8,
+            "shift" => 1 << 9,
+            "alt" | "option" => 1 << 11,
+            "ctrl" | "control" => 1 << 12,
+            _ => return Err(invalid()),
+        };
+    }
+    let code = match key.trim() {
+        "space" => 49,
+        "enter" | "return" => 36,
+        "backspace" => 51,
+        "delete" => 117,
+        "tab" => 48,
+        "escape" | "esc" => 53,
+        "left" => 123,
+        "right" => 124,
+        "down" => 125,
+        "up" => 126,
+        key => match key.as_bytes() {
+            [letter @ b'a'..=b'z'] => [
+                0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13,
+                7, 16, 6,
+            ][usize::from(*letter - b'a')],
+            [digit @ b'0'..=b'9'] => {
+                [29, 18, 19, 20, 21, 23, 22, 26, 28, 25][usize::from(*digit - b'0')]
+            }
+            _ => return Err(invalid()),
+        },
+    };
+    Ok((code, flags))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_use_carbon_key_codes_and_modifier_bits() {
+        assert_eq!(
+            parse_hotkey("Ctrl+Shift+Space").expect("capture"),
+            (49, 0x1200)
+        );
+        assert_eq!(
+            parse_hotkey("Ctrl+Shift+Backspace").expect("drop"),
+            (51, 0x1200)
+        );
+        assert_eq!(
+            parse_hotkey("Cmd+Alt+Right").expect("override"),
+            (124, 0x0900)
+        );
+        assert!(parse_hotkey("Space").is_err());
+        assert!(parse_hotkey("Ctrl+Unknown").is_err());
+    }
+}

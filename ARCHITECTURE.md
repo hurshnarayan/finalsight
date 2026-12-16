@@ -5,7 +5,7 @@
 - `core::render` uses cosmic-text and tiny-skia for the scrollable panel, thumbnails, waiting state, status footer, and inline errors.
 - `crates/capture-x11` is a compile-only placeholder.
 - `crates/capture-wayland` uses `grim` via stdout behind `experimental`. Probe the Screenshot portal and report file-based capture as unavailable under the memory-only rule.
-- `crates/capture-mac` requests Screen Recording permission and uses SCScreenshotManager on macOS 14+. The proposed macOS 13 path takes one frame from SCStream and stops the stream.
+- `crates/capture-mac` requests Screen Recording permission and uses SCScreenshotManager on macOS 14+. On macOS 13 it takes one frame from SCStream and stops the stream.
 - `crates/overlay-x11` is a compile-only placeholder.
 - `crates/overlay-layer-shell` owns the experimental top-right overlay, GlobalShortcuts portal, and GNOME floating fallback. An empty Wayland input region enables click-through.
 - `crates/overlay-mac` owns the nonactivating NSPanel, fullscreen Spaces behavior, click-through, and RegisterEventHotKey shortcuts.
@@ -13,7 +13,7 @@
 
 ## Status and requirements
 
-The module plan describes the target architecture. The workspace has shared capture and overlay contracts, JSON settings, an in-memory shot buffer and build tooling. Backend crates are still stubs. lens is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
+The module plan describes the target architecture. The workspace has JSON settings, an in-memory shot buffer, and a macOS backend for user-triggered capture, hotkeys and a status panel. lens is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
 
 The first target is macOS 13+ on Apple silicon and Intel. Experimental Wayland comes next on Linux x86-64. Verify the macOS 13 capture path and behavior on each hardware and OS combination before advertising support. Wayland capabilities depend on the compositor and portal versions. Low idle CPU, bounded capture memory and prompt input response matter on both targets.
 
@@ -35,7 +35,7 @@ Development and standalone builds use `config.json` beside the executable. First
 
 ## Dependencies and performance
 
-The shared contracts use `image` for `RgbaImage`. Version 0.25.6 supports the Rust 1.80 minimum, and codec features stay disabled until capture needs them. Config uses `serde` and `serde_json` for standard JSON handling. The plan uses reqwest and Tokio for inference, cosmic-text and tiny-skia for rendering, and platform-specific crates for native access. Validate each choice and the minimum Rust version when adding it. Use target cfg for platform code and retain a single workspace.
+The shared contracts use `image` 0.25.6 for `RgbaImage`, Lanczos resizing and JPEG encoding. Config uses `serde` and `serde_json` for standard JSON handling. The plan uses reqwest and Tokio for inference and cosmic-text and tiny-skia for rendering. Validate each choice and the Rust 1.80 minimum when adding it. Use target cfg for platform code and retain a single workspace.
 
 Release the source image after encoding. Keep at most ten compressed shots and allow only one current request. Measure encode costs, memory under a full buffer, idle CPU, startup, overlay latency and teardown. See [benchmarks/README.md](benchmarks/README.md). Current resource targets are design bounds until measured.
 
@@ -51,7 +51,9 @@ Stable builds use `target/release`. Experimental builds enable `experimental` an
 
 ## macOS
 
-This is the first implementation target. Capture and overlay FFI live in their respective crates. The capture backend probes Screen Recording access and the availability of SCScreenshotManager. The overlay crate owns RegisterEventHotKey registrations and all panel calls. Panel operations run on the main thread.
+The capture backend checks Screen Recording access and selects the capture API once at startup. Normal launch requests permission when needed. `--check` reports permission status without prompting. The app selects the cursor's display when a hotkey arrives. When enabled, it looks for an on-screen window owned by the frontmost app and clips the bounds to that display. If it finds no usable window, it captures the display. The capture filter excludes lens windows from its own shots.
+
+One worker receives capture events, grabs a frame, and encodes the JPEG before posting it back to the main queue. It waits for user-triggered work and uses a bounded request queue. The overlay crate owns RegisterEventHotKey registrations and panel calls. AppKit runs on the main thread and Carbon delivers only registered shortcuts. The `objc2` bindings own native references, `block2` owns completion callbacks, and `dispatch2` handles callback queues. The approved Foundation, Core Graphics, Core Media and Core Video bindings provide geometry, display selection and access to the pixel buffers.
 
 - `.borderless` removes standard window controls. `.nonactivatingPanel` lets the panel appear while the browser stays active.
 - `.statusBar` puts the panel above ordinary windows. `.canJoinAllSpaces` lets it follow Spaces. `.fullScreenAuxiliary` permits it in a fullscreen Space. `.stationary` keeps its position during Space transitions.

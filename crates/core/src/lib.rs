@@ -1,10 +1,12 @@
 //! Shared contracts and application logic for lens.
 
 mod config;
+mod frame;
 mod shots;
 mod traits;
 
 pub use config::{Config, Hotkeys};
+pub use frame::encode_shot;
 pub use image::RgbaImage;
 pub use shots::{AppendShot, ShotBuffer};
 pub use traits::{Capture, MonitorId, Overlay, Rect};
