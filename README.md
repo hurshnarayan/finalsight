@@ -10,7 +10,7 @@ lens is a desktop overlay for users who want an algorithm explanation and C++ ex
 
 ## macOS
 
-Run `mise exec -- just run` before opening the fullscreen page. Grant Screen Recording permission in System Settings when prompted, then relaunch if macOS requires it. `--check` reports permission and capture API without prompting. Use `Ctrl+Shift+Space` to capture, `Ctrl+Shift+X` to hide the status panel, and `Ctrl+Shift+Q` to quit. See the settings schema for the other shortcuts. On macOS, letter and digit shortcuts use ANSI key positions. The status panel starts in click-through mode.
+Run `mise exec -- just run` before opening the fullscreen page. Grant Screen Recording permission in System Settings when prompted, then relaunch if macOS requires it. `--check` reports permission and capture API without prompting. Use `Ctrl+Shift+Space` to capture, `Shift+Option+X` to toggle the overlay panel on and off, and `Ctrl+Shift+Q` to quit. See [shortcuts.md](shortcuts.md) for the full shortcut reference and [config.schema.json](config.schema.json) for settings. On macOS, letter and digit shortcuts use ANSI key positions. The status panel starts in click-through mode.
 
 Capture the page from top to bottom. lens submits the session after 700 ms without a change. `Ctrl+Shift+Enter` sends immediately. `Ctrl+Shift+A` copies the last complete fenced code block. To scroll a long response, toggle click-through off with `Ctrl+Shift+C` and scroll over the panel. Thumbnails and inference stats stay in view while the response scrolls.
 
@@ -33,7 +33,7 @@ Review the [Git authorization and authorship rules](AGENTS.md#git-authorization-
 
 ## Configuration and privacy
 
-The first run creates `config.json` next to the executable. See [config.schema.json](config.schema.json) for settings and hotkeys. The renderer uses `fontSize` from 8 to 48 px and `opacity` for the panel background. Keep `apiKey` empty. Provide `LENS_API_KEY` through your shell or a credential manager when launching lens with a remote endpoint. Local HTTP endpoints are supported on loopback and can run without a key. Remote endpoints use HTTPS. The service must support streaming Chat Completions. lens asks for streamed usage and displays token counts when the provider returns them.
+The first run creates `config.json` next to the executable. See [config.schema.json](config.schema.json) for settings and hotkeys. The renderer uses `fontSize` from 8 to 48 px and `opacity` for the panel background. Keep `apiKey` empty. Provide `LENS_API_KEY` through your shell, a credential manager, or a gitignored `.env` copied from [.env.example](.env.example) (`just` loads `.env` automatically). Optional `LENS_API_BASE_URL`, `LENS_MODEL`, and `LENS_MOCK` environment variables override `config.json` at runtime without writing to it. Local HTTP endpoints are supported on loopback and can run without a key. Remote endpoints use HTTPS. The service must support streaming Chat Completions. lens asks for streamed usage and displays token counts when the provider returns them.
 
 Set `mock` to `true` for an offline canned response. Mock mode does not require an API key. To customize the live prompt, place a copy of [system_prompt.txt](system_prompt.txt) beside the executable and edit it. lens reads it on each live request.
 

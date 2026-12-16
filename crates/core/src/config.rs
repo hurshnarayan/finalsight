@@ -58,6 +58,29 @@ impl Config {
         Ok(())
     }
 
+    /// Apply optional `LENS_*` runtime overrides without touching `config.json`.
+    pub fn apply_env(&mut self) -> Result<()> {
+        self.apply_env_with(|key| std::env::var(key).ok())
+    }
+
+    fn apply_env_with(&mut self, mut get: impl FnMut(&str) -> Option<String>) -> Result<()> {
+        let non_empty = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
+        if let Some(url) = non_empty(get("LENS_API_BASE_URL")) {
+            self.api_base_url = url;
+        }
+        if let Some(model) = non_empty(get("LENS_MODEL")) {
+            self.model = model;
+        }
+        if let Some(mock) = non_empty(get("LENS_MOCK")) {
+            self.mock = match mock.trim().to_ascii_lowercase().as_str() {
+                "true" | "1" => true,
+                "false" | "0" => false,
+                _ => return Err(Error::new("LENS_MOCK must be true or false")),
+            };
+        }
+        self.validate()
+    }
+
     fn validate(&self) -> Result<()> {
         validate_capacity(self.max_shots)?;
         if !self.font_size.is_finite() || self.font_size <= 0.0 {
@@ -163,7 +186,7 @@ impl Default for Hotkeys {
             send: "Ctrl+Shift+Enter".into(),
             drop_last: "Ctrl+Shift+Backspace".into(),
             new_session: "Ctrl+Shift+N".into(),
-            hide: "Ctrl+Shift+X".into(),
+            hide: "Shift+Option+X".into(),
             toggle_click_through: "Ctrl+Shift+C".into(),
             copy: "Ctrl+Shift+A".into(),
             quit: "Ctrl+Shift+Q".into(),
@@ -253,5 +276,26 @@ mod tests {
             assert!(!error.to_string().contains("synthetic-test-value"));
             assert_eq!(fs::read_to_string(&path).expect("read config"), original);
         }
+    }
+
+    #[test]
+    fn env_overrides_ignore_empty_values_and_validate_mock_flag() {
+        let mut config = Config::default();
+        config
+            .apply_env_with(|key| match key {
+                "LENS_API_BASE_URL" => Some("http://127.0.0.1:11434".into()),
+                "LENS_MODEL" => Some("   ".into()),
+                "LENS_MOCK" => Some("true".into()),
+                _ => None,
+            })
+            .expect("apply env");
+        assert_eq!(config.api_base_url, "http://127.0.0.1:11434");
+        assert_eq!(config.model, "gpt-4o-mini");
+        assert!(config.mock);
+
+        let err = config
+            .apply_env_with(|key| (key == "LENS_MOCK").then(|| "maybe".into()))
+            .expect_err("reject invalid LENS_MOCK");
+        assert_eq!(err.to_string(), "LENS_MOCK must be true or false");
     }
 }

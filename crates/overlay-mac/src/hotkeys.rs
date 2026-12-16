@@ -6,7 +6,8 @@ use std::ptr;
 
 use lens_core::{Error, Hotkeys, Result};
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
+use objc2_foundation::NSPoint;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Action {
@@ -135,9 +136,13 @@ pub fn run_hotkeys<F: FnMut(Action) + 'static>(hotkeys: &Hotkeys, callback: F) -
         // SAFETY: Target is valid on this thread, and key is writable storage for the returned handle.
         let status = unsafe { RegisterEventHotKey(code, modifiers, id, target, 1, &mut key) };
         if status != 0 || key.is_null() {
-            return Err(Error::new(format!(
-                "Could not register {shortcut} (macOS status {status})"
-            )));
+            return Err(Error::new(if status == -9878 {
+                format!(
+                    "Could not register {shortcut}: already claimed by another app or running lens instance (macOS status -9878). Quit the other instance or rebind it in config.json."
+                )
+            } else {
+                format!("Could not register {shortcut} (macOS status {status})")
+            }));
         }
         registration.keys.push(key);
     }
@@ -204,7 +209,21 @@ unsafe extern "C" fn on_hotkey<F: FnMut(Action)>(_: Handle, event: Handle, data:
         return NOT_HANDLED;
     };
     if catch_unwind(AssertUnwindSafe(|| callback(action))).is_err() || action == Action::Quit {
-        NSApplication::sharedApplication(main).stop(None);
+        let app = NSApplication::sharedApplication(main);
+        app.stop(None);
+        if let Some(wakeup) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+            NSEventType::ApplicationDefined,
+            NSPoint::ZERO,
+            NSEventModifierFlags::empty(),
+            0.0,
+            0,
+            None,
+            0,
+            0,
+            0,
+        ) {
+            app.postEvent_atStart(&wakeup, true);
+        }
     }
     0
 }
@@ -266,6 +285,7 @@ mod tests {
             parse_hotkey("Cmd+Alt+Right").expect("override"),
             (124, 0x0900)
         );
+        assert_eq!(parse_hotkey("Shift+Option+X").expect("hide"), (7, 0x0A00));
         assert!(parse_hotkey("Space").is_err());
         assert!(parse_hotkey("Ctrl+Unknown").is_err());
     }

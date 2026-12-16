@@ -67,7 +67,18 @@ impl Session {
             );
             footer.push_str(&format!(" · {:.1}s · {tokens}", elapsed.as_secs_f64()));
         }
-        let text = self.notice.as_deref().unwrap_or(&self.answer);
+        footer.push_str(if self.click_through {
+            " · click-through"
+        } else {
+            " · scroll"
+        });
+        let text = self.notice.as_deref().unwrap_or_else(|| {
+            if self.answer.is_empty() {
+                "Ready. Capture a shot to start."
+            } else {
+                &self.answer
+            }
+        });
         let shown = self
             .renderer
             .render(text, &self.shots, &footer, self.waiting)
@@ -225,21 +236,33 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 state.status("New session. Capture a shot to start.", false);
             }
             Action::Hide => {
-                state.visible = false;
-                if let Err(error) = state.overlay.hide() {
-                    eprintln!("lens: {error}");
+                if state.visible {
+                    state.visible = false;
+                    if let Err(error) = state.overlay.hide() {
+                        eprintln!("lens: {error}");
+                    }
+                } else {
+                    state.visible = true;
+                    state.redraw();
                 }
             }
             Action::ToggleClickThrough => {
                 let click_through = !state.click_through;
                 match state.overlay.set_click_through(click_through) {
-                    Ok(()) => state.click_through = click_through,
+                    Ok(()) => {
+                        state.click_through = click_through;
+                        state.visible = true;
+                        state.redraw();
+                    }
                     Err(error) => state.status(error.to_string(), false),
                 }
             }
             Action::Copy => {
                 state.visible = true;
-                let message = match state.code.as_deref() {
+                let fallback = last_code_block(&state.answer)
+                    .filter(|code| !code.trim().is_empty())
+                    .map(str::to_owned);
+                let message = match state.code.as_deref().or(fallback.as_deref()) {
                     Some(code) => match copy_text(code) {
                         Ok(()) => format!("Code copied\n\n{}", state.answer),
                         Err(error) => error.to_string(),

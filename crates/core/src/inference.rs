@@ -243,9 +243,9 @@ fn endpoint(base: &str) -> Result<Url> {
         ));
     }
     let path = url.path().trim_end_matches('/');
-    let path = if path.ends_with("/v1/chat/completions") {
+    let path = if path.ends_with("/chat/completions") {
         path.to_owned()
-    } else if path.ends_with("/v1") {
+    } else if path.ends_with("/v1") || path.ends_with("/openai") {
         format!("{path}/chat/completions")
     } else {
         format!("{path}/v1/chat/completions")
@@ -499,6 +499,18 @@ mod tests {
                 .expect("local endpoint")
                 .path(),
             "/local/v1/chat/completions"
+        );
+        assert_eq!(
+            endpoint("https://generativelanguage.googleapis.com/v1beta/openai/")
+                .expect("gemini openai base")
+                .path(),
+            "/v1beta/openai/chat/completions"
+        );
+        assert_eq!(
+            endpoint("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions")
+                .expect("gemini full endpoint")
+                .path(),
+            "/v1beta/openai/chat/completions"
         );
     }
 

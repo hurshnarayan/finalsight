@@ -14,9 +14,11 @@
 - Added macOS one-shot screen capture, native global shortcuts and a nonactivating status panel.
 - Added streaming inference, offline mock replies, an editable prompt and copying the last complete code block.
 - Added the translucent response panel with wheel scrolling, monospace code, numbered thumbnails and inference stats.
+- Added `.env.example`, `justfile` dotenv loading, optional `LENS_*` runtime config overrides, and [shortcuts.md](shortcuts.md).
 
 ### Changed
 
 - Pinned the development tools and made build and test tasks use the Cargo lockfile.
 - Documented separate Git approvals, human authorship and commit checkpoint reviews.
 - Documented recording limits and source-specific acceptance checks for macOS and Wayland.
+- Supported `/openai` and `/chat/completions` inference endpoints, made `Shift+Option+X` toggle overlay visibility, showed `click-through`/`scroll` mode in the footer, and ensured `Ctrl+Shift+Q` wakes the macOS event loop to exit cleanly.

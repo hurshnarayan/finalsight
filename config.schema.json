@@ -17,7 +17,7 @@
         "send": { "type": "string", "default": "Ctrl+Shift+Enter" },
         "dropLast": { "type": "string", "default": "Ctrl+Shift+Backspace" },
         "newSession": { "type": "string", "default": "Ctrl+Shift+N" },
-        "hide": { "type": "string", "default": "Ctrl+Shift+X" },
+        "hide": { "type": "string", "default": "Shift+Option+X" },
         "toggleClickThrough": { "type": "string", "default": "Ctrl+Shift+C" },
         "copy": { "type": "string", "default": "Ctrl+Shift+A" },
         "quit": { "type": "string", "default": "Ctrl+Shift+Q" }

@@ -24,7 +24,11 @@ fn main() -> ExitCode {
     }
     let config = std::env::current_exe()
         .map_err(|error| Error::new(format!("Could not find the lens executable. {error}")))
-        .and_then(|exe| Config::load(&exe.with_file_name("config.json")));
+        .and_then(|exe| {
+            let mut config = Config::load(&exe.with_file_name("config.json"))?;
+            config.apply_env()?;
+            Ok(config)
+        });
     match config.and_then(|config| run(config, arg.as_deref().is_some_and(|arg| arg == "--check")))
     {
         Ok(()) => ExitCode::SUCCESS,
