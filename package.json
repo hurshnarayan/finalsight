@@ -1,0 +1,6 @@
+{
+  "name": "lens",
+  "private": true,
+  "description": "Desktop contest overlay. JS dependencies only (managed with bun); none yet — all deps are Rust crates.",
+  "scripts": {}
+}

@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core",
+    "crates/capture-x11",
+    "crates/capture-wayland",
+    "crates/capture-mac",
+    "crates/overlay-x11",
+    "crates/overlay-layer-shell",
+    "crates/overlay-mac",
+    "crates/app",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.80"
+
+[profile.release]
+strip = true

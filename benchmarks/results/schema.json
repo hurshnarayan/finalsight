@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lens benchmark result",
+  "type": "object",
+  "required": ["commit", "dirty", "version", "build", "hardware", "os", "versions", "workload", "configuration", "fixtures", "iterations", "warmup", "metrics", "limitations"],
+  "properties": {
+    "commit": { "type": "string", "minLength": 1 },
+    "dirty": { "type": "boolean" },
+    "version": { "type": "string" },
+    "build": { "type": "string" },
+    "hardware": { "type": "string" },
+    "os": { "type": "string" },
+    "versions": { "type": "object", "additionalProperties": { "type": "string" } },
+    "workload": { "type": "string" },
+    "configuration": { "type": "object" },
+    "fixtures": { "type": "array", "items": { "type": "string" } },
+    "iterations": { "type": "integer", "minimum": 1 },
+    "warmup": { "type": "string" },
+    "metrics": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "unit", "samples", "summary"],
+        "properties": {
+          "name": { "type": "string" },
+          "unit": { "type": "string" },
+          "samples": { "type": "array", "minItems": 1, "items": { "type": "number" } },
+          "summary": { "type": "object", "additionalProperties": { "type": "number" } }
+        }
+      }
+    },
+    "limitations": { "type": "array", "items": { "type": "string" } }
+  }
+}

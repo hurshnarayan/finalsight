@@ -1,0 +1,15 @@
+/target/
+/dist/
+config.json
+/.env
+/.env.*
+!/.env.example
+/benchmarks/local/
+/diagnostics/
+/recordings/
+/datasets/
+*.key
+*.p12
+*.pfx
+*.log
+.DS_Store

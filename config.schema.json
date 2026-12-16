@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "lens configuration",
+  "type": "object",
+  "properties": {
+    "apiBaseUrl": { "type": "string", "default": "https://api.openai.com" },
+    "apiKey": { "type": "string", "default": "" },
+    "model": { "type": "string", "default": "gpt-4o-mini" },
+    "captureWindowBounds": { "type": "boolean", "default": true },
+    "maxShots": { "type": "integer", "minimum": 1, "maximum": 10, "default": 10 },
+    "fontSize": { "type": "number", "exclusiveMinimum": 0, "default": 14 },
+    "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.82 },
+    "hotkeys": {
+      "type": "object",
+      "properties": {
+        "capture": { "type": "string", "default": "Ctrl+Shift+Space" },
+        "send": { "type": "string", "default": "Ctrl+Shift+Enter" },
+        "dropLast": { "type": "string", "default": "Ctrl+Shift+Backspace" },
+        "newSession": { "type": "string", "default": "Ctrl+Shift+N" },
+        "hide": { "type": "string", "default": "Ctrl+Shift+X" },
+        "toggleClickThrough": { "type": "string", "default": "Ctrl+Shift+C" },
+        "copy": { "type": "string", "default": "Ctrl+Shift+A" },
+        "quit": { "type": "string", "default": "Ctrl+Shift+Q" }
+      }
+    },
+    "mock": { "type": "boolean", "default": false },
+    "logToDisk": { "type": "boolean", "default": false }
+  }
+}
