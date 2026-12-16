@@ -74,9 +74,15 @@ Window flags — this is the whole point, get them exact:
 
 - **X11:** `override_redirect=1`, `_NET_WM_STATE_ABOVE`, `_NET_WM_STATE_SKIP_TASKBAR`, `_NET_WM_STATE_SKIP_PAGER`, `_NET_WM_WINDOW_TYPE_UTILITY`, 32-bit ARGB visual, XShape for the rounded region. Never `XSetInputFocus`.
 - **Wayland:** wlr-layer-shell, layer `overlay`, anchor top-right, exclusive zone 0, keyboard interactivity `none`.
-- **macOS:** NSPanel, `.borderless | .nonactivatingPanel`, `level = .statusBar`, `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]`, `hidesOnDeactivate = false`, `becomesKeyOnlyIfNeeded = true`, Info.plist `LSUIElement = true`.
-- **Click-through:** empty XShape input region / unset wl_surface input region / `ignoresMouseEvents = true`.
+- **macOS:** NSPanel, `.borderless | .nonactivatingPanel`, `level = .statusBar`, `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]`, `hidesOnDeactivate = false`, `becomesKeyOnlyIfNeeded = true`, `NSWindow.sharingType = .none`, Info.plist `LSUIElement = true`.
+- **Click-through:** empty XShape input region / empty `wl_surface` input region / `ignoresMouseEvents = true`.
 - Never activate, never focus, never raise the browser.
+
+### Screen recording limitations
+
+- **macOS:** Set `NSWindow.sharingType = .none` before showing the panel. Apple calls `.none` a legacy value macOS no longer uses. ScreenCaptureKit-based sources such as OBS macOS Screen Capture can include the panel. Verify each recording source and report the result. [Apple AppKit](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) · [OBS macOS Screen Capture](https://obsproject.com/kb/macos-screen-capture-source)
+- **Wayland:** The compositor includes the visible layer-shell overlay in the composited output. Full-output recordings are expected to show it. Layer-shell has no client flag that excludes the surface. GNOME lacks layer-shell and uses the planned floating-window fallback where the compositor permits it. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
+- **Windows:** The equivalent to evaluate for a future backend is `SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE)` on the app's own top-level window. Windows 10 version 2004 and later support that value for compatible capture sources. Windows is outside the current backend scope. [Microsoft Win32](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowdisplayaffinity)
 
 ## HOTKEYS
 
@@ -102,7 +108,7 @@ JSON beside the binary, defaults written on first run: apiBaseUrl, apiKey, model
 2. Makefile + build.sh: `cargo build --release`, strip, `.desktop` file with `Terminal=false`, macOS `.app` bundle with the LSUIElement plist.
 3. README: build, permission grants, hotkey list, config reference, and an honest "Wayland and GNOME limitations" section (GNOME has no layer-shell; the overlay becomes an unmanaged floating window there).
 4. MOCK MODE (config flag): skip network, stream a canned response so the overlay and buffer are testable with no API key.
-5. Acceptance checklist: browser stays fullscreen; no blur fired (verify with a console.log on blur); overlay absent from Alt+Tab / Cmd+Tab / taskbar / Dock; overlay absent from OBS capture; hotkeys work while browser is focused; 10-shot buffer evicts correctly; identical-shot dedupe works; debounce coalesces 5 rapid captures into 1 request; hide/show round-trips 50 times; click-through passes clicks through.
+5. Acceptance checklist: browser stays fullscreen; no blur fired (verify with a console.log on blur); overlay absent from Alt+Tab / Cmd+Tab / taskbar / Dock; hotkeys work while browser is focused; 10-shot buffer evicts correctly; identical-shot dedupe works; debounce coalesces 5 rapid captures into 1 request; hide/show round-trips 50 times; click-through passes clicks through. Record overlay visibility in OBS with the OS, compositor where applicable, OBS version, and capture source. On macOS test display and browser-window capture separately. Expect the visible overlay in Wayland full-output capture.
 
 ## CONSTRAINTS
 

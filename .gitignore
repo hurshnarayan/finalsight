@@ -1,6 +1,7 @@
 /target/
 /dist/
 config.json
+.lens-config-*.tmp
 /.env
 /.env.*
 !/.env.example

@@ -1,0 +1,258 @@
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::{Error, Result};
+
+/// Settings shared by the frontend and inference worker.
+#[derive(Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Config {
+    pub api_base_url: String,
+    #[serde(deserialize_with = "empty_api_key")]
+    api_key: String,
+    pub model: String,
+    pub capture_window_bounds: bool,
+    pub max_shots: u8,
+    pub font_size: f32,
+    pub opacity: f32,
+    pub hotkeys: Hotkeys,
+    pub mock: bool,
+    pub log_to_disk: bool,
+}
+
+impl Config {
+    /// Load settings, creating the defaults when the file is absent.
+    pub fn load(path: &Path) -> Result<Self> {
+        let bytes = match fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                let defaults = Self::default();
+                if defaults.write(path, false)? {
+                    return Ok(defaults);
+                }
+                fs::read(path).map_err(|error| config_io_error(path, "read", error))?
+            }
+            Err(error) => return Err(config_io_error(path, "read", error)),
+        };
+        let config: Self = serde_json::from_slice(&bytes).map_err(|error| {
+            Error::new(format!(
+                "Invalid config in {} at line {}, column {}. Check the settings and keep apiKey empty.",
+                path.display(),
+                error.line(),
+                error.column()
+            ))
+        })?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// Atomically replace the config with validated settings.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        self.validate()?;
+        self.write(path, true)?;
+        Ok(())
+    }
+
+    fn validate(&self) -> Result<()> {
+        if !(1..=10).contains(&self.max_shots) {
+            return Err(Error::new("maxShots must be between 1 and 10"));
+        }
+        if !self.font_size.is_finite() || self.font_size <= 0.0 {
+            return Err(Error::new("fontSize must be finite and positive"));
+        }
+        if !(0.0..=1.0).contains(&self.opacity) {
+            return Err(Error::new("opacity must be between 0 and 1"));
+        }
+        if self.api_base_url.trim().is_empty() || self.model.trim().is_empty() {
+            return Err(Error::new("apiBaseUrl and model must be nonempty"));
+        }
+        Ok(())
+    }
+
+    fn write(&self, path: &Path, replace: bool) -> Result<bool> {
+        let mut bytes = serde_json::to_vec_pretty(self)
+            .map_err(|error| Error::new(format!("Could not encode config. {error}")))?;
+        bytes.push(b'\n');
+
+        static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+        let temp = path.with_file_name(format!(".lens-config-{}-{id}.tmp", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options
+            .open(&temp)
+            .map_err(|error| config_io_error(path, "write", error))?;
+
+        let result = (|| {
+            file.write_all(&bytes)?;
+            file.sync_all()?;
+            drop(file);
+            if replace {
+                fs::rename(&temp, path)?;
+            } else if let Err(error) = fs::hard_link(&temp, path) {
+                if error.kind() == io::ErrorKind::AlreadyExists {
+                    return Ok(false);
+                }
+                return Err(error);
+            }
+            Ok(true)
+        })();
+        if !replace || result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result.map_err(|error| config_io_error(path, "write", error))
+    }
+}
+
+fn config_io_error(path: &Path, operation: &str, error: io::Error) -> Error {
+    Error::new(format!("Could not {operation} {}. {error}", path.display()))
+}
+
+fn empty_api_key<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<String, D::Error> {
+    let key = String::deserialize(deserializer)?;
+    if !key.is_empty() {
+        return Err(serde::de::Error::custom("apiKey must be empty"));
+    }
+    Ok(key)
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            api_base_url: "https://api.openai.com".into(),
+            api_key: String::new(),
+            model: "gpt-4o-mini".into(),
+            capture_window_bounds: true,
+            max_shots: 10,
+            font_size: 14.0,
+            opacity: 0.82,
+            hotkeys: Hotkeys::default(),
+            mock: false,
+            log_to_disk: false,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Hotkeys {
+    pub capture: String,
+    pub send: String,
+    pub drop_last: String,
+    pub new_session: String,
+    pub hide: String,
+    pub toggle_click_through: String,
+    pub copy: String,
+    pub quit: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            capture: "Ctrl+Shift+Space".into(),
+            send: "Ctrl+Shift+Enter".into(),
+            drop_last: "Ctrl+Shift+Backspace".into(),
+            new_session: "Ctrl+Shift+N".into(),
+            hide: "Ctrl+Shift+X".into(),
+            toggle_click_through: "Ctrl+Shift+C".into(),
+            copy: "Ctrl+Shift+A".into(),
+            quit: "Ctrl+Shift+Q".into(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+    use std::sync::Barrier;
+
+    struct TestDirectory(PathBuf);
+
+    impl TestDirectory {
+        fn new() -> Self {
+            static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
+            let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!("lens-test-{}-{id}", std::process::id()));
+            fs::create_dir(&path).expect("create test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDirectory {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn concurrent_first_run_reads_complete_defaults() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("config.json");
+        let start = Barrier::new(8);
+
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    start.wait();
+                    let config = Config::load(&path).expect("load config");
+                    assert_eq!(config.max_shots, 10);
+                    assert_eq!(config.hotkeys.capture, "Ctrl+Shift+Space");
+                });
+            }
+        });
+        assert_eq!(fs::read_dir(&directory.0).expect("list files").count(), 1);
+    }
+
+    #[test]
+    fn partial_settings_round_trip_and_invalid_save_preserves_file() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("config.json");
+        fs::write(&path, r#"{"hotkeys":{"hide":"Ctrl+H"},"mock":true}"#).expect("write settings");
+
+        let mut config = Config::load(&path).expect("load config");
+        assert_eq!(config.hotkeys.hide, "Ctrl+H");
+        assert_eq!(config.hotkeys.capture, "Ctrl+Shift+Space");
+        config.max_shots = 5;
+        config.save(&path).expect("save config");
+        let saved = fs::read(&path).expect("read saved config");
+        let reloaded = Config::load(&path).expect("reload config");
+        assert!(reloaded.mock);
+        assert_eq!(reloaded.max_shots, 5);
+        assert_eq!(reloaded.hotkeys.hide, "Ctrl+H");
+
+        config.max_shots = 11;
+        assert!(config.save(&path).is_err());
+        assert_eq!(fs::read(&path).expect("read config"), saved);
+    }
+
+    #[test]
+    fn load_preserves_invalid_config_without_echoing_credentials() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("config.json");
+        for original in [
+            r#"{"apiKey":"synthetic-test-value"}"#,
+            r#"{"maxShots":0}"#,
+            "{",
+        ] {
+            fs::write(&path, original).expect("write invalid settings");
+
+            let Err(error) = Config::load(&path) else {
+                panic!("invalid settings were accepted");
+            };
+            assert!(!error.to_string().contains("synthetic-test-value"));
+            assert_eq!(fs::read_to_string(&path).expect("read config"), original);
+        }
+    }
+}

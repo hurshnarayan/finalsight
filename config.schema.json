@@ -4,7 +4,7 @@
   "type": "object",
   "properties": {
     "apiBaseUrl": { "type": "string", "default": "https://api.openai.com" },
-    "apiKey": { "type": "string", "default": "" },
+    "apiKey": { "const": "", "default": "", "description": "Reserved empty field. Supply credentials through secure runtime injection." },
     "model": { "type": "string", "default": "gpt-4o-mini" },
     "captureWindowBounds": { "type": "boolean", "default": true },
     "maxShots": { "type": "integer", "minimum": 1, "maximum": 10, "default": 10 },

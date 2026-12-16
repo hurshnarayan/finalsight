@@ -2,7 +2,7 @@
 - `core::traits` defines synchronous capture and overlay contracts and shares `MonitorId`, `Rect`, and `RgbaImage` across backends.
 - `core::shots` keeps up to 10 shots in capture order. It handles byte dedupe, FIFO eviction, drop and reset actions, and the 700 ms debounce.
 - `core::inference` owns the Tokio worker, editable prompt, SSE and mock streams, cancellation, 30 s timeout, token counts, latency, and C++ extraction.
-- `core::render` uses cosmic-text and tiny-skia for the scrollable panel, thumbnails, shimmer, status footer, and inline errors.
+- `core::render` uses cosmic-text and tiny-skia for the scrollable panel, thumbnails, waiting state, status footer, and inline errors.
 - `crates/capture-x11` is a compile-only placeholder.
 - `crates/capture-wayland` uses `grim` via stdout behind `experimental`. Probe the Screenshot portal and report file-based capture as unavailable under the memory-only rule.
 - `crates/capture-mac` requests Screen Recording permission and uses SCScreenshotManager on macOS 14+. The proposed macOS 13 path takes one frame from SCStream and stops the stream.
@@ -13,13 +13,13 @@
 
 ## Status and requirements
 
-The module plan describes the target architecture. The current workspace has stub crates, a config schema and build tooling. lens is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
+The module plan describes the target architecture. The workspace has shared capture and overlay contracts, a config schema and build tooling. Backend crates are still stubs. lens is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
 
 The first target is macOS 13+ on Apple silicon and Intel. Experimental Wayland comes next on Linux x86-64. Verify the macOS 13 capture path and behavior on each hardware and OS combination before advertising support. Wayland capabilities depend on the compositor and portal versions. Low idle CPU, bounded capture memory and prompt input response matter on both targets.
 
 ## Lifecycle and concurrency
 
-At startup, load settings and probe capabilities. Register the hotkeys and wait for user input. One capture collects one frame, then resizes and compresses it before updating the session. Identical consecutive shots are deduped. A 700 ms debounce or the send hotkey submits the ordered buffer. Mock mode follows the same session flow with a canned stream.
+Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. After registering shortcuts, it waits for hotkeys or the experimental `lens capture` socket. The 700 ms debounce is the only timer that schedules application work. There is no page detection, polling or automatic capture. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. The debounce or send hotkey submits the ordered buffer. Mock mode follows the same event flow with a canned stream. The waiting state redraws on events. Timer-driven shimmer and timed mock chunks from the original brief would need an exception to the event-only rule.
 
 The app owns the synchronous UI loop, session and panel state. An inference worker owns the Tokio runtime and HTTP stream. Pass stream events to the UI and associate them with the current request. A new capture cancels the active request, and late updates must never replace current output. Release captured frames, registered shortcuts, requests and graphics resources on completion, cancellation or shutdown. Report permission, capture and inference failures inline when possible. Use startup diagnostics when the panel is unavailable.
 
@@ -29,11 +29,11 @@ The current product design uses in-memory screenshots and response state, JSON s
 
 Hosted and local endpoints use the same integration. Additional services need a product reason and the evaluation in [AGENTS.md](AGENTS.md). Document the endpoint, data received, retention and user controls before shipping. Use secure transport for remote endpoints and protect credentials. Keep screenshot contents, credentials and model output out of diagnostics. The request deadline is 30 s. Cancellation and no automatic retry are the starting policy for avoiding duplicate work and charges. Revisit rate limits, error handling and budgets if usage warrants it.
 
-Decide config and secret storage before the first production config implementation. The schema has an empty `apiKey` placeholder. Real keys need protected storage or secure injection. A signed macOS bundle also needs a writable settings location outside its signed files. Define an isolated preference path for each build channel before packaging.
+Development and standalone builds use `config.json` beside the executable. First run publishes complete defaults without overwriting a file another instance just created. Saves validate before atomically replacing settings. `apiKey` is an empty compatibility field. Supply real keys through protected storage or secure runtime injection when inference lands. A signed macOS bundle needs an isolated writable settings location outside its signed files before packaging.
 
 ## Dependencies and performance
 
-The scaffold has no external Cargo dependencies. The plan uses `image` for encoding, reqwest and Tokio for inference, cosmic-text and tiny-skia for rendering, and platform-specific crates for native access. Validate each choice and the Rust 1.80 minimum when adding it. Use target cfg for platform code and retain a single workspace.
+The shared contracts use `image` for `RgbaImage`. Version 0.25.6 supports the Rust 1.80 minimum, and codec features stay disabled until capture needs them. Config uses `serde` and `serde_json` for standard JSON handling. The plan uses reqwest and Tokio for inference, cosmic-text and tiny-skia for rendering, and platform-specific crates for native access. Validate each choice and the minimum Rust version when adding it. Use target cfg for platform code and retain a single workspace.
 
 Release the source image after encoding. Keep at most ten compressed shots and allow only one current request. Measure encode costs, memory under a full buffer, idle CPU, startup, overlay latency and teardown. See [benchmarks/README.md](benchmarks/README.md). Current resource targets are design bounds until measured.
 
@@ -44,7 +44,7 @@ Stable builds use `target/release`. Experimental builds enable `experimental` an
 ## Trait contracts
 
 - `Capture::grab` takes a `MonitorId` and optional window `Rect`. It returns one `RgbaImage` or an error. With no usable window bounds it captures the selected monitor. Wayland uses the full monitor.
-- `Overlay::show`, `Overlay::hide`, and `Overlay::set_click_through` are synchronous and fallible. They preserve the focused app. The app displays recoverable errors inline when the panel is available.
+- `Overlay::show` borrows a rendered `RgbaImage`. `show`, `hide` and `set_click_through` are synchronous and fallible. They preserve the focused app. The app displays recoverable errors inline when the panel is available.
 - The UI owns capture and panel state. The inference worker streams updates back to the UI. The shared encoder frees the full-resolution frame after encoding.
 
 ## macOS
@@ -55,6 +55,7 @@ This is the first implementation target. Capture and overlay FFI live in their r
 - `.statusBar` puts the panel above ordinary windows. `.canJoinAllSpaces` lets it follow Spaces. `.fullScreenAuxiliary` permits it in a fullscreen Space. `.stationary` keeps its position during Space transitions.
 - `hidesOnDeactivate = false` keeps the panel visible while the browser is active. `becomesKeyOnlyIfNeeded = true` limits implicit key-window changes. The panel uses non-key ordering and contains no controls that require key focus.
 - `ignoresMouseEvents = true` sends clicks through to the browser. `LSUIElement = true` keeps the bundled app out of the Dock and app switcher.
+- Set `NSWindow.sharingType = .none` before showing the panel for legacy window sharing. Apple documents `.none` as a legacy value macOS no longer uses. Modern ScreenCaptureKit sources can include the panel. Any recorder exclusion depends on the capture source and its filters. [Apple AppKit](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) · [OBS macOS Screen Capture](https://obsproject.com/kb/macos-screen-capture-source)
 
 ## Wayland
 
@@ -63,6 +64,7 @@ This is the second implementation target. The `experimental` feature enables it,
 - The layer-shell `overlay` layer places the panel above normal surfaces. Top and right anchors position it in the corner. An exclusive zone of zero keeps the underlying layout intact. Keyboard interactivity `none` leaves keyboard focus with the browser.
 - The panel assigns an empty input region for click-through. A null region accepts pointer input across the surface.
 - GNOME has no layer-shell. Its floating-window fallback depends on what the compositor allows above fullscreen while preserving focus. The runtime check reports that limitation.
+- The compositor captures the displayed output, including the visible panel. Layer-shell controls placement and input, with no client-side exclusion from a full-output recording. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
 
 ## X11
 

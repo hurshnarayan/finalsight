@@ -8,8 +8,11 @@
 - Documented the plan for macOS first and experimental Wayland second.
 - Added project engineering, testing, benchmarking and release standards.
 - Added build-channel reporting and a stable build check that rejects experimental binaries.
+- Added shared capture and overlay contracts. `lens --check` reports `no backend` until a backend is available.
+- Added first-run JSON settings, default shortcuts and mock status in `--check`. Saved settings keep the API key placeholder empty.
 
 ### Changed
 
 - Pinned the development tools and made build and test tasks use the Cargo lockfile.
 - Documented separate Git approvals, human authorship and commit checkpoint reviews.
+- Documented recording limits and source-specific acceptance checks for macOS and Wayland.
