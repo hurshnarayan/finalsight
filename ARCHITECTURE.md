@@ -19,7 +19,7 @@ The first target is macOS 13+ on Apple silicon and Intel. Experimental Wayland c
 
 ## Lifecycle and concurrency
 
-Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. After registering shortcuts, it waits for hotkeys or the experimental `lens capture` socket. The 700 ms debounce is the only timer that schedules application work. There is no page detection, polling or automatic capture. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. The debounce or send hotkey submits the ordered buffer. Mock mode follows the same event flow with a canned stream. The waiting state redraws on events. Timer-driven shimmer and timed mock chunks from the original brief would need an exception to the event-only rule.
+Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. After registering shortcuts, it waits for hotkeys or the experimental `lens capture` socket. The 700 ms debounce is the only timer that schedules application work. There is no page detection, polling or automatic capture. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. The debounce or send hotkey submits the ordered buffer. Mock mode delivers ready chunks through the same SSE parser. A static gradient appears while waiting and changes only when an event updates the panel.
 
 The app owns the synchronous UI loop, session and panel state. An inference worker owns a single-thread Tokio runtime and the HTTP stream. Its mailbox retains only the latest request. Replacing or clearing it drops the active HTTP future. An accepted new JPEG or a session edit invalidates the current response. The UI ignores events from an earlier request revision. Release captured frames, registered shortcuts, requests and graphics resources on completion, cancellation or shutdown. Report permission, capture and inference failures inline when possible. Use startup diagnostics when the panel is unavailable.
 
@@ -35,7 +35,7 @@ Development and standalone builds use `config.json` beside the executable. First
 
 ## Dependencies and performance
 
-The shared contracts use `image` 0.25.6 for `RgbaImage`, Lanczos resizing and JPEG encoding. Config uses `serde` and `serde_json` for standard JSON handling. The plan uses reqwest and Tokio for inference and cosmic-text and tiny-skia for rendering. Validate each choice and the Rust 1.80 minimum when adding it. Use target cfg for platform code and retain a single workspace.
+The shared contracts use `image` 0.25.6 for `RgbaImage`, Lanczos resizing and JPEG encoding. Config uses `serde` and `serde_json`. Inference uses reqwest and Tokio. The shared renderer uses cosmic-text for system-font layout and a bounded glyph cache, and tiny-skia to paint the rounded background and accent border. It renders a fixed viewport. Wheel events scroll the response while the numbered previews and footer stay fixed. Thumbnail previews are derived once per retained JPEG and released on eviction or reset. Validate each dependency and the Rust 1.80 minimum when adding it. Use target cfg for platform code and retain a single workspace.
 
 Release the source image after encoding. Keep at most ten compressed shots and allow only one current request. Measure encode costs, memory under a full buffer, idle CPU, startup, overlay latency and teardown. See [benchmarks/README.md](benchmarks/README.md). Current resource targets are design bounds until measured.
 
@@ -57,7 +57,7 @@ One worker receives capture events, grabs a frame, and encodes the JPEG before p
 
 - `.borderless` removes standard window controls. `.nonactivatingPanel` lets the panel appear while the browser stays active.
 - `.statusBar` puts the panel above ordinary windows. `.canJoinAllSpaces` lets it follow Spaces. `.fullScreenAuxiliary` permits it in a fullscreen Space. `.stationary` keeps its position during Space transitions.
-- `hidesOnDeactivate = false` keeps the panel visible while the browser is active. `becomesKeyOnlyIfNeeded = true` limits implicit key-window changes. The panel uses non-key ordering and contains no controls that require key focus.
+- `hidesOnDeactivate = false` keeps the panel visible while the browser is active. `becomesKeyOnlyIfNeeded = true` limits implicit key-window changes. The native panel subclass rejects main and key windows. Its image view forwards wheel events when pointer input is enabled.
 - `ignoresMouseEvents = true` sends clicks through to the browser. `LSUIElement = true` keeps the bundled app out of the Dock and app switcher.
 - Set `NSWindow.sharingType = .none` before showing the panel for legacy window sharing. Apple documents `.none` as a legacy value macOS no longer uses. Modern ScreenCaptureKit sources can include the panel. Any recorder exclusion depends on the capture source and its filters. [Apple AppKit](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) · [OBS macOS Screen Capture](https://obsproject.com/kb/macos-screen-capture-source)
 

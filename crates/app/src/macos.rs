@@ -1,25 +1,29 @@
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{mpsc, Arc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
     encode_shot, last_code_block, AppendShot, Config, Error, Inference, InferenceEvent, Overlay,
-    Result, ShotBuffer,
+    PanelRenderer, Result, ShotBuffer,
 };
 use lens_overlay_mac::{copy_text, run_hotkeys, Action, DebounceTimer, MacOverlay};
 use objc2::MainThreadMarker;
 
 struct Session {
     overlay: MacOverlay,
+    renderer: PanelRenderer,
     shots: ShotBuffer,
     inference: Result<Inference>,
     timer: DebounceTimer,
     model: String,
     revision: u64,
     answer: String,
+    notice: Option<String>,
+    waiting: bool,
+    finished: Option<(Duration, Option<u64>)>,
     code: Option<String>,
     generation: Arc<AtomicU64>,
     visible: bool,
@@ -37,6 +41,40 @@ impl Session {
         }
         self.answer.clear();
         self.code = None;
+        self.finished = None;
+        self.renderer.retain_thumbnails(&self.shots);
+        self.renderer.reset_scroll();
+    }
+
+    fn status(&mut self, message: impl Into<String>, waiting: bool) {
+        self.notice = Some(message.into());
+        self.waiting = waiting;
+        self.renderer.reset_scroll();
+        self.redraw();
+    }
+
+    fn redraw(&mut self) {
+        if !self.visible {
+            return;
+        }
+        let count = self.shots.shots().len();
+        let noun = if count == 1 { "shot" } else { "shots" };
+        let mut footer = format!("{count} {noun} · {}", self.model);
+        if let Some((elapsed, tokens)) = self.finished {
+            let tokens = tokens.map_or_else(
+                || "tokens unavailable".into(),
+                |count| format!("{count} tokens"),
+            );
+            footer.push_str(&format!(" · {:.1}s · {tokens}", elapsed.as_secs_f64()));
+        }
+        let text = self.notice.as_deref().unwrap_or(&self.answer);
+        let shown = self
+            .renderer
+            .render(text, &self.shots, &footer, self.waiting)
+            .and_then(|frame| self.overlay.show(&frame));
+        if let Err(error) = shown {
+            eprintln!("lens: Could not display the overlay. {error}");
+        }
     }
 }
 
@@ -62,7 +100,8 @@ pub fn run(config: Config, check: bool) -> Result<()> {
     let generation = Arc::new(AtomicU64::new(0));
     let session = Arc::new(MainThreadBound::new(
         RefCell::new(Session {
-            overlay: MacOverlay::new(config.opacity)?,
+            overlay: MacOverlay::new()?,
+            renderer: PanelRenderer::new(config.font_size, config.opacity)?,
             shots: ShotBuffer::new(config.max_shots)?,
             inference: Inference::new(&config, prompt),
             timer: DebounceTimer::new(main),
@@ -73,6 +112,9 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             },
             revision: 0,
             answer: String::new(),
+            notice: None,
+            waiting: false,
+            finished: None,
             code: None,
             generation: Arc::clone(&generation),
             visible: false,
@@ -80,6 +122,16 @@ pub fn run(config: Config, check: bool) -> Result<()> {
         }),
         main,
     ));
+    let weak = Arc::downgrade(&session);
+    session.get(main).borrow().overlay.on_scroll(move |delta| {
+        let (Some(session), Some(main)) = (weak.upgrade(), MainThreadMarker::new()) else {
+            return;
+        };
+        let mut state = session.get(main).borrow_mut();
+        if state.visible && state.renderer.scroll(delta) {
+            state.redraw();
+        }
+    });
     let (send, receive) = mpsc::sync_channel::<Request>(usize::from(config.max_shots));
     let capture_session = Arc::clone(&session);
     std::thread::Builder::new()
@@ -99,28 +151,24 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     if request.generation != state.generation.load(Ordering::Relaxed) {
                         return;
                     }
-                    let message = match jpeg {
+                    let (message, waiting) = match jpeg {
                         Ok(jpeg) => match state.shots.append(jpeg, Instant::now()) {
                             AppendShot::Added => {
                                 state.invalidate_answer();
                                 arm(&session, &mut state);
-                                format!(
-                                    "Captured. {} shot(s). Waiting for the buffer to settle.",
-                                    state.shots.shots().len()
-                                )
+                                ("Waiting for captures to settle…".into(), true)
                             }
                             AppendShot::Duplicate if state.answer.is_empty() => {
-                                "Already captured".into()
+                                ("Already captured".into(), state.waiting)
                             }
-                            AppendShot::Duplicate => {
-                                format!("Already captured\n\n{}", state.answer)
-                            }
+                            AppendShot::Duplicate => (
+                                format!("Already captured\n\n{}", state.answer),
+                                state.waiting,
+                            ),
                         },
-                        Err(error) => error.to_string(),
+                        Err(error) => (error.to_string(), false),
                     };
-                    if state.visible {
-                        status(&state, &message);
-                    }
+                    state.status(message, waiting);
                 });
             }
         })
@@ -138,10 +186,12 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     generation: state.generation.load(Ordering::Relaxed),
                 };
                 match send.try_send(request) {
-                    Ok(()) => status(&state, "Capturing…"),
-                    Err(mpsc::TrySendError::Full(_)) => status(&state, "The capture queue is full"),
+                    Ok(()) => state.status("Capturing…", true),
+                    Err(mpsc::TrySendError::Full(_)) => {
+                        state.status("The capture queue is full", false)
+                    }
                     Err(mpsc::TrySendError::Disconnected(_)) => {
-                        status(&state, "Capture worker is unavailable")
+                        state.status("Capture worker is unavailable", false)
                     }
                 }
             }
@@ -150,7 +200,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 if let Some(shots) = state.shots.force_send() {
                     submit(&session, &mut state, shots);
                 } else {
-                    status(&state, "Capture a shot first");
+                    state.status("Capture a shot first", false);
                 }
             }
             Action::DropLast => {
@@ -159,17 +209,20 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     arm(&session, &mut state);
                 }
                 state.visible = true;
-                status(
-                    &state,
-                    &format!("{} shot(s) in this session", state.shots.shots().len()),
-                );
+                let waiting = state.shots.is_dirty();
+                let message = if waiting {
+                    "Waiting for captures to settle…"
+                } else {
+                    "Capture a shot to start"
+                };
+                state.status(message, waiting);
             }
             Action::NewSession => {
                 state.generation.fetch_add(1, Ordering::Relaxed);
                 state.shots.clear();
                 state.invalidate_answer();
                 state.visible = true;
-                status(&state, "New session. Capture a shot to start.");
+                state.status("New session. Capture a shot to start.", false);
             }
             Action::Hide => {
                 state.visible = false;
@@ -181,7 +234,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 let click_through = !state.click_through;
                 match state.overlay.set_click_through(click_through) {
                     Ok(()) => state.click_through = click_through,
-                    Err(error) => status(&state, &error.to_string()),
+                    Err(error) => state.status(error.to_string(), false),
                 }
             }
             Action::Copy => {
@@ -193,7 +246,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     },
                     None => "No solution to copy".into(),
                 };
-                status(&state, &message);
+                state.status(message, false);
             }
             Action::Quit => {}
         }
@@ -251,17 +304,7 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                 state.code = last_code_block(&state.answer)
                                     .filter(|code| !code.trim().is_empty())
                                     .map(str::to_owned);
-                                let count = state.shots.shots().len();
-                                let tokens = tokens.map_or_else(
-                                    || "tokens unavailable".to_owned(),
-                                    |count| format!("{count} tokens"),
-                                );
-                                let footer = format!(
-                                    "\n\n{count} shot(s) · {} · {:.1}s · {tokens}",
-                                    state.model,
-                                    elapsed.as_secs_f64()
-                                );
-                                state.answer.push_str(&footer);
+                                state.finished = Some((elapsed, tokens));
                             }
                             InferenceEvent::Failed(error) => {
                                 if !state.answer.is_empty() {
@@ -270,23 +313,15 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                 state.answer.push_str(&error.to_string());
                             }
                         }
-                        if state.visible {
-                            status(&state, &state.answer);
-                        }
+                        state.notice = None;
+                        state.waiting = false;
+                        state.redraw();
                     });
                 })
                 .map_err(|error| error.to_string())
         });
-    if state.visible {
-        match started {
-            Ok(()) => status(state, "Waiting for inference…"),
-            Err(message) => status(state, &message),
-        }
-    }
-}
-
-fn status(session: &Session, message: &str) {
-    if let Err(error) = session.overlay.show_status(message) {
-        eprintln!("lens: Could not display the overlay. {error}");
+    match started {
+        Ok(()) => state.status("Waiting for inference…", true),
+        Err(message) => state.status(message, false),
     }
 }

@@ -6,13 +6,13 @@ Run the capability check.
 mise exec -- just run --check
 ```
 
-lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. On macOS, it buffers captures in memory and streams a response to a native panel. Experimental Wayland follows macOS, and the X11 crates are placeholders. The full renderer and desktop acceptance are pending.
+lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. On macOS, it buffers captures in memory and streams a response to a scrollable panel. Experimental Wayland follows macOS, and the X11 crates are placeholders. Full desktop acceptance is pending.
 
 ## macOS
 
 Run `mise exec -- just run` before opening the fullscreen page. Grant Screen Recording permission in System Settings when prompted, then relaunch if macOS requires it. `--check` reports permission and capture API without prompting. Use `Ctrl+Shift+Space` to capture, `Ctrl+Shift+X` to hide the status panel, and `Ctrl+Shift+Q` to quit. See the settings schema for the other shortcuts. On macOS, letter and digit shortcuts use ANSI key positions. The status panel starts in click-through mode.
 
-Capture the page from top to bottom. lens submits the session after 700 ms without a change. `Ctrl+Shift+Enter` sends immediately. `Ctrl+Shift+A` copies the last complete fenced code block. The status panel can show part of a long response, and copy still includes the complete block.
+Capture the page from top to bottom. lens submits the session after 700 ms without a change. `Ctrl+Shift+Enter` sends immediately. `Ctrl+Shift+A` copies the last complete fenced code block. To scroll a long response, toggle click-through off with `Ctrl+Shift+C` and scroll over the panel. Thumbnails and inference stats stay in view while the response scrolls.
 
 ## Development
 
@@ -33,7 +33,7 @@ Review the [Git authorization and authorship rules](AGENTS.md#git-authorization-
 
 ## Configuration and privacy
 
-The first run creates `config.json` next to the executable. See [config.schema.json](config.schema.json) for settings and hotkeys. Keep `apiKey` empty. Provide `LENS_API_KEY` through your shell or a credential manager when launching lens with a remote endpoint. Local HTTP endpoints are supported on loopback and can run without a key. Remote endpoints use HTTPS. The service must support streaming Chat Completions. lens asks for streamed usage and displays token counts when the provider returns them.
+The first run creates `config.json` next to the executable. See [config.schema.json](config.schema.json) for settings and hotkeys. The renderer uses `fontSize` from 8 to 48 px and `opacity` for the panel background. Keep `apiKey` empty. Provide `LENS_API_KEY` through your shell or a credential manager when launching lens with a remote endpoint. Local HTTP endpoints are supported on loopback and can run without a key. Remote endpoints use HTTPS. The service must support streaming Chat Completions. lens asks for streamed usage and displays token counts when the provider returns them.
 
 Set `mock` to `true` for an offline canned response. Mock mode does not require an API key. To customize the live prompt, place a copy of [system_prompt.txt](system_prompt.txt) beside the executable and edit it. lens reads it on each live request.
 

@@ -45,6 +45,10 @@ impl ShotBuffer {
         self.shots.iter().map(Arc::as_ref)
     }
 
+    pub(crate) fn frames(&self) -> impl Iterator<Item = &Arc<[u8]>> {
+        self.shots.iter()
+    }
+
     pub fn is_dirty(&self) -> bool {
         self.deadline.is_some()
     }

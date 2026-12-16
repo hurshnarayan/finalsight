@@ -1,22 +1,60 @@
-use std::ptr;
+use std::{cell::RefCell, ptr};
 
 use lens_core::{Error, Overlay, Result, RgbaImage};
-use objc2::{rc::Retained, AnyThread, MainThreadMarker};
+use objc2::{
+    define_class, msg_send, rc::Retained, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSBitmapFormat,
     NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSEvent, NSImage, NSImageView, NSPanel,
-    NSPasteboard, NSPasteboardTypeString, NSScreen, NSStatusWindowLevel, NSTextField,
+    NSPasteboard, NSPasteboardTypeString, NSScreen, NSStatusWindowLevel,
     NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
 pub struct MacOverlay {
-    panel: Retained<NSPanel>,
+    panel: Retained<FocuslessPanel>,
+    view: Retained<PanelView>,
     main: MainThreadMarker,
 }
 
+type ScrollHandler = Box<dyn Fn(f32)>;
+
+define_class!(
+    // SAFETY: The AppKit subclass stays on the main thread and overrides only focus eligibility.
+    #[unsafe(super(NSPanel))]
+    #[thread_kind = MainThreadOnly]
+    struct FocuslessPanel;
+
+    impl FocuslessPanel {
+        #[unsafe(method(canBecomeKeyWindow))]
+        fn can_become_key(&self) -> bool { false }
+
+        #[unsafe(method(canBecomeMainWindow))]
+        fn can_become_main(&self) -> bool { false }
+    }
+);
+
+define_class!(
+    // SAFETY: This main-thread AppKit view borrows each wheel event only during dispatch.
+    #[unsafe(super(NSImageView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = RefCell<Option<ScrollHandler>>]
+    struct PanelView;
+
+    impl PanelView {
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let multiplier = if event.hasPreciseScrollingDeltas() { 1.0 } else { 16.0 };
+            if let Some(handler) = &*self.ivars().borrow() {
+                handler((-event.scrollingDeltaY() * multiplier) as f32);
+            }
+        }
+    }
+);
+
 impl MacOverlay {
-    pub fn new(opacity: f32) -> Result<Self> {
+    pub fn new() -> Result<Self> {
         let main =
             MainThreadMarker::new().ok_or_else(|| Error::new("AppKit needs the main thread"))?;
         let app = NSApplication::sharedApplication(main);
@@ -26,13 +64,12 @@ impl MacOverlay {
             ));
         }
         let frame = panel_rect(main, 420.0, 104.0)?;
-        let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-            main.alloc(),
-            frame,
-            NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-            NSBackingStoreType::Buffered,
-            false,
-        );
+        let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
+        let panel = main.alloc::<FocuslessPanel>().set_ivars(());
+        // SAFETY: The fresh AppKit subclass is initialized on the main thread with a valid rectangle and style.
+        let panel: Retained<FocuslessPanel> = unsafe {
+            msg_send![super(panel), initWithContentRect: frame, styleMask: style, backing: NSBackingStoreType::Buffered, defer: false]
+        };
         panel.setLevel(NSStatusWindowLevel);
         panel.setCollectionBehavior(
             NSWindowCollectionBehavior::CanJoinAllSpaces
@@ -44,29 +81,17 @@ impl MacOverlay {
         panel.setSharingType(NSWindowSharingType::None);
         panel.setIgnoresMouseEvents(true);
         panel.setOpaque(false);
-        panel.setAlphaValue(f64::from(opacity));
-        Ok(Self { panel, main })
+        panel.setBackgroundColor(Some(&NSColor::clearColor()));
+        let rect = NSRect::new(NSPoint::ZERO, frame.size);
+        let view = main.alloc::<PanelView>().set_ivars(RefCell::new(None));
+        // SAFETY: The main-thread image view is freshly allocated with initialized Rust callback state.
+        let view: Retained<PanelView> = unsafe { msg_send![super(view), initWithFrame: rect] };
+        panel.setContentView(Some(&view));
+        Ok(Self { panel, view, main })
     }
 
-    pub fn show_status(&self, message: &str) -> Result<()> {
-        let lines = message
-            .lines()
-            .map(|line| line.chars().count().div_ceil(55).max(1))
-            .sum::<usize>();
-        let height = (lines.min(26) as f64 * 20.0 + 24.0).max(104.0);
-        let frame = panel_rect(self.main, 420.0, height)?;
-        let label = NSTextField::wrappingLabelWithString(&NSString::from_str(message), self.main);
-        label.setFrame(NSRect::new(
-            NSPoint::new(16.0, 12.0),
-            NSSize::new(388.0, height - 24.0),
-        ));
-        label.setTextColor(Some(&NSColor::whiteColor()));
-        let color = NSColor::colorWithWhite_alpha(0.08, 1.0);
-        self.panel.setBackgroundColor(Some(&color));
-        self.panel.setFrame_display(frame, true);
-        self.panel.setContentView(Some(&label));
-        self.panel.orderFrontRegardless();
-        Ok(())
+    pub fn on_scroll(&self, handler: impl Fn(f32) + 'static) {
+        self.view.ivars().replace(Some(Box::new(handler)));
     }
 }
 
@@ -111,12 +136,9 @@ impl Overlay for MacOverlay {
         let size = NSSize::new(f64::from(content.width()), f64::from(content.height()));
         let image = NSImage::initWithSize(NSImage::alloc(), size);
         image.addRepresentation(&bitmap);
-        let view = NSImageView::initWithFrame(self.main.alloc(), NSRect::new(NSPoint::ZERO, size));
-        view.setImage(Some(&image));
-        self.panel.setBackgroundColor(Some(&NSColor::clearColor()));
+        self.view.setImage(Some(&image));
         self.panel
             .setFrame_display(panel_rect(self.main, size.width, size.height)?, true);
-        self.panel.setContentView(Some(&view));
         self.panel.orderFrontRegardless();
         Ok(())
     }
