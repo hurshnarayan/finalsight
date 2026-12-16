@@ -5,8 +5,8 @@ use objc2::{rc::Retained, AnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSBitmapFormat,
     NSBitmapImageRep, NSColor, NSDeviceRGBColorSpace, NSEvent, NSImage, NSImageView, NSPanel,
-    NSScreen, NSStatusWindowLevel, NSTextField, NSWindowCollectionBehavior, NSWindowSharingType,
-    NSWindowStyleMask,
+    NSPasteboard, NSPasteboardTypeString, NSScreen, NSStatusWindowLevel, NSTextField,
+    NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 
@@ -49,11 +49,16 @@ impl MacOverlay {
     }
 
     pub fn show_status(&self, message: &str) -> Result<()> {
-        let frame = panel_rect(self.main, 420.0, 104.0)?;
+        let lines = message
+            .lines()
+            .map(|line| line.chars().count().div_ceil(55).max(1))
+            .sum::<usize>();
+        let height = (lines.min(26) as f64 * 20.0 + 24.0).max(104.0);
+        let frame = panel_rect(self.main, 420.0, height)?;
         let label = NSTextField::wrappingLabelWithString(&NSString::from_str(message), self.main);
         label.setFrame(NSRect::new(
             NSPoint::new(16.0, 12.0),
-            NSSize::new(388.0, 80.0),
+            NSSize::new(388.0, height - 24.0),
         ));
         label.setTextColor(Some(&NSColor::whiteColor()));
         let color = NSColor::colorWithWhite_alpha(0.08, 1.0);
@@ -62,6 +67,18 @@ impl MacOverlay {
         self.panel.setContentView(Some(&label));
         self.panel.orderFrontRegardless();
         Ok(())
+    }
+}
+
+pub fn copy_text(text: &str) -> Result<()> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: AppKit exports a process-lifetime string for the plain-text pasteboard type.
+    let kind = unsafe { NSPasteboardTypeString };
+    pasteboard.clearContents();
+    if pasteboard.setString_forType(&NSString::from_str(text), kind) {
+        Ok(())
+    } else {
+        Err(Error::new("Could not copy code to the clipboard"))
     }
 }
 

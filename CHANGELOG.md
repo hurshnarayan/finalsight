@@ -12,6 +12,7 @@
 - Added first-run JSON settings, default shortcuts and mock status in `--check`. Saved settings keep the API key placeholder empty.
 - Added an in-memory shot buffer with FIFO eviction, consecutive dedupe and a 700 ms send debounce.
 - Added macOS one-shot screen capture, native global shortcuts and a nonactivating status panel.
+- Added streaming inference, offline mock replies, an editable prompt and copying the last complete code block.
 
 ### Changed
 

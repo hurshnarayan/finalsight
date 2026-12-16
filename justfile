@@ -39,6 +39,10 @@ smoke: build build-experimental
 smoke-macos:
     cargo test --locked -p lens-capture-mac macos::tests::native_capture_returns_an_in_memory_frame -- --ignored --exact
 
+# Exercise live SSE against a local synthetic endpoint.
+smoke-inference:
+    bun scripts/smoke-inference.ts
+
 # Pass application flags directly after `run`.
 [positional-arguments]
 run *args:

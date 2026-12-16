@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use lens_core::{Config, Error};
+use lens_core::{Config, Error, Inference};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -38,6 +38,11 @@ fn main() -> ExitCode {
 fn run(config: Config, check: bool) -> lens_core::Result<()> {
     if config.mock {
         println!("MOCK MODE enabled. Network disabled.");
+    } else if check {
+        match Inference::check(&config) {
+            Ok(()) => println!("inference: live endpoint configured"),
+            Err(error) => println!("inference: {error}"),
+        }
     }
     #[cfg(target_os = "macos")]
     {

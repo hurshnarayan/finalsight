@@ -2,12 +2,14 @@
 
 mod config;
 mod frame;
+mod inference;
 mod shots;
 mod traits;
 
 pub use config::{Config, Hotkeys};
 pub use frame::encode_shot;
 pub use image::RgbaImage;
+pub use inference::{last_code_block, Inference, InferenceEvent};
 pub use shots::{AppendShot, ShotBuffer};
 pub use traits::{Capture, MonitorId, Overlay, Rect};
 

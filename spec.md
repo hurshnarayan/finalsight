@@ -59,7 +59,7 @@ Per-problem session, in memory only, max 10 shots, FIFO eviction past 10.
 
 ## INFERENCE
 
-POST the JPEG buffer in order to an OpenAI-compatible `/v1/chat/completions` with SSE streaming. baseUrl, apiKey, model from config. System prompt in a separate editable file:
+POST the JPEG buffer in order to an OpenAI-compatible `/v1/chat/completions` with SSE streaming. Read `apiBaseUrl` and `model` from config. Keep the `apiKey` placeholder empty and supply `LENS_API_KEY` at launch. Read the system prompt from an editable `system_prompt.txt` beside the executable, with a built-in default:
 
 > "You are solving a competitive programming problem. You are given several full-screen screenshots of the same browser page, in top-to-bottom document order. Ignore browser chrome, tabs, sidebars and unrelated UI. Locate the problem statement, read all of it across all screenshots, and ignore anything that is not the problem or the user's code. Then give (1) a 2-3 line approach, (2) complexity, (3) complete correct code in C++17. Be terse. No preamble."
 

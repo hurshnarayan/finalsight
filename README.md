@@ -6,11 +6,13 @@ Run the capability check.
 mise exec -- just run --check
 ```
 
-lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. The macOS backend can capture screenshots into memory and show session status. Experimental Wayland follows macOS, and the X11 crates are placeholders. Inference and full desktop acceptance are pending.
+lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. On macOS, it buffers captures in memory and streams a response to a native panel. Experimental Wayland follows macOS, and the X11 crates are placeholders. The full renderer and desktop acceptance are pending.
 
 ## macOS
 
 Run `mise exec -- just run` before opening the fullscreen page. Grant Screen Recording permission in System Settings when prompted, then relaunch if macOS requires it. `--check` reports permission and capture API without prompting. Use `Ctrl+Shift+Space` to capture, `Ctrl+Shift+X` to hide the status panel, and `Ctrl+Shift+Q` to quit. See the settings schema for the other shortcuts. On macOS, letter and digit shortcuts use ANSI key positions. The status panel starts in click-through mode.
+
+Capture the page from top to bottom. lens submits the session after 700 ms without a change. `Ctrl+Shift+Enter` sends immediately. `Ctrl+Shift+A` copies the last complete fenced code block. The status panel can show part of a long response, and copy still includes the complete block.
 
 ## Development
 
@@ -22,17 +24,20 @@ mise exec -- just check
 mise exec -- just test
 mise exec -- just build
 mise exec -- just smoke
+mise exec -- just smoke-inference
 ```
 
-The build writes a stripped local binary to `target/release/lens`. Smoke checks both build channels. Application bundles and installation instructions come with the release tooling.
+The build writes a stripped local binary to `target/release/lens`. Smoke checks both build channels. The inference smoke check uses a synthetic local server and no model account. Application bundles and installation instructions come with the release tooling.
 
 Review the [Git authorization and authorship rules](AGENTS.md#git-authorization-and-authorship) and [commit and branch checkpoints](AGENTS.md#commit-and-branch-checkpoints) before changing Git state.
 
 ## Configuration and privacy
 
-The first run creates `config.json` next to the executable. To see every setting and hotkey default, open [config.schema.json](config.schema.json). Keep `apiKey` empty. Credentials will use protected storage or secure runtime injection when inference lands. Set `mock` to `true` to see the offline-mode status in `--check`.
+The first run creates `config.json` next to the executable. See [config.schema.json](config.schema.json) for settings and hotkeys. Keep `apiKey` empty. Provide `LENS_API_KEY` through your shell or a credential manager when launching lens with a remote endpoint. Local HTTP endpoints are supported on loopback and can run without a key. Remote endpoints use HTTPS. The service must support streaming Chat Completions. lens asks for streamed usage and displays token counts when the provider returns them.
 
-The desktop workflow responds to hotkeys and, on experimental Wayland, `lens capture`. It probes capabilities once per startup or `--check`. In live mode, lens will send the buffered screenshots to the inference endpoint you configure. Those images may include other visible material on your screen. The provider's data handling terms apply.
+Set `mock` to `true` for an offline canned response. Mock mode does not require an API key. To customize the live prompt, place a copy of [system_prompt.txt](system_prompt.txt) beside the executable and edit it. lens reads it on each live request.
+
+The desktop workflow probes capabilities once per startup or `--check`. In live mode, lens sends the buffered screenshots to the inference endpoint you configure. Those images may include other visible material on your screen. The provider's data handling terms apply.
 
 ## Recording limitations
 
