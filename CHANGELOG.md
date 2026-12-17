@@ -15,10 +15,11 @@
 - Added streaming inference, offline mock replies, an editable prompt and copying the last complete code block.
 - Added the translucent response panel with wheel scrolling, monospace code, numbered thumbnails and inference stats.
 - Added `.env.example`, `justfile` dotenv loading, optional `LENS_*` runtime config overrides, and [shortcuts.md](shortcuts.md).
+- Unified the main overlay into the notch-anchored panel (`MacOverlay`), porting Sizzie's 4-state floating pill (`Idle`, `Processing`, `Attention`, `DoneBulge`), frosted Morph Menu popover, Dedub/Hex-style 4-pane `Settings` view (`General`, `Appearance`, `Shortcuts`, `Privacy` persisted to `config.json`), high-contrast code cards, prominent labelled `Copy`/`Copied` and manual `Send` header pills, interactive thumbnail deletion + nonactivating QuickLook full-screen screenshot preview (`Prev`, `Next`, `Delete`, `Send All`), manual-only capture queueing on macOS, and cursor-following cue without stealing focus (`Shift+Option+X` hides immediately with no animation, interactive scroll mode enabled by default).
 
 ### Changed
 
 - Pinned the development tools and made build and test tasks use the Cargo lockfile.
 - Documented separate Git approvals, human authorship and commit checkpoint reviews.
 - Documented recording limits and source-specific acceptance checks for macOS and Wayland.
-- Supported `/openai` and `/chat/completions` inference endpoints, made `Shift+Option+X` toggle overlay visibility, showed `click-through`/`scroll` mode in the footer, and ensured `Ctrl+Shift+Q` wakes the macOS event loop to exit cleanly.
+- Supported `/openai` and `/chat/completions` inference endpoints, made `Shift+Option+X` toggle overlay visibility, showed `click-through`/`scroll` mode in the footer, ensured `Ctrl+Shift+Q` wakes the macOS event loop to exit cleanly, and styled the notch card with a smoked charcoal-slate glass palette, frosted slate header strip, rounded-square action buttons, and bottom icon/keycap toolbar.

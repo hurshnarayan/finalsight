@@ -8,33 +8,76 @@ On macOS, `Ctrl` means the **Control** key (`⌃`), not **Command** (`⌘`).
 
 | Shortcut | Action | What it does | Config key |
 | --- | --- | --- | --- |
-| `Ctrl+Shift+Space` | Capture screenshot | Captures the current screen/window, adds it to the shot buffer (up to 10 shots), and shows the panel. Sending starts automatically 700 ms after your last capture. | `hotkeys.capture` |
-| `Ctrl+Shift+Enter` | Send now | Sends all buffered screenshots immediately without waiting 700 ms (or re-sends the current buffer). | `hotkeys.send` |
-| `Ctrl+Shift+Backspace` | Drop last shot | Removes the most recent screenshot from the buffer. If shots remain, it re-arms the 700 ms send timer. | `hotkeys.dropLast` |
-| `Ctrl+Shift+N` | Reset session | Clears all screenshots and the current answer so you can start a new problem. | `hotkeys.newSession` |
-| `Shift+Option+X` | Toggle overlay on/off | Hides the overlay panel when visible, and shows it again (with your current response and shots intact) when hidden. | `hotkeys.hide` |
-| `Ctrl+Shift+C` | Toggle click-through / scroll | Switches the panel between click-through mode (clicks pass to the browser, footer shows `click-through`) and scroll mode (hover the panel and scroll with your mouse or trackpad, footer shows `scroll`). | `hotkeys.toggleClickThrough` |
-| `Ctrl+Shift+A` | Copy code | Copies the last complete fenced code block from the response to your clipboard. | `hotkeys.copy` |
-| `Ctrl+Shift+Q` | Quit | Closes `lens`, unregisters all shortcuts, and exits cleanly. | `hotkeys.quit` |
+| `Ctrl+Shift+Space` | Capture screenshot | Captures the current screen/window and appends it to the in-memory shot buffer (up to 10 shots) without auto-sending. Keeps the notch pill collapsed if already collapsed and shows `{n}/10 ready`. | `hotkeys.capture` |
+| `Ctrl+Shift+Enter` | Send manually | Expands the notch card and sends all buffered screenshots to the inference endpoint (or re-sends the current buffer). | `hotkeys.send` |
+| `Ctrl+Shift+P` | Toggle screenshot preview | Opens or closes the nonactivating full-screen QuickLook preview on your captured screenshots. | `hotkeys.preview` |
+| `Ctrl+Shift+Backspace` | Drop last shot | Removes the most recent screenshot from the buffer (updates preview if open). To delete any specific shot out of order, use a thumbnail `X` or the Preview `Delete` button. | `hotkeys.dropLast` |
+| `Ctrl+Shift+N` | Reset session | Clears all screenshots, closes Preview if open, clears the answer, and resets back to ready state. | `hotkeys.newSession` |
+| `Shift+Option+X` | Hide / show immediately | Immediately hides the notch panel, QuickLook preview, and cursor cue with zero fade/shrink animation (`0 ms`). Press again to restore without stealing focus. | `hotkeys.hide` |
+| `Ctrl+Shift+C` | Toggle scroll / click-through | Toggles between interactive scroll mode (default: scroll wheel & button clicks work inside the card) and click-through mode (mouse passes through to the browser/editor). | `hotkeys.toggleClickThrough` |
+| `Ctrl+Shift+A` | Copy code | Copies the last complete fenced code block (or streaming code if still inferring) to your clipboard and flashes `Copied`. | `hotkeys.copy` |
+| `Ctrl+Alt+H` | Vim left / collapse | **In Preview:** previous shot. **In Settings:** previous tab (or back to Solver). **In card:** close menu or collapse card back to notch pill. | `hotkeys.vimLeft` |
+| `Ctrl+Alt+J` | Vim down | **In expanded card:** scroll answer down smoothly. **In collapsed pill:** expand card. **In Preview:** next shot. **In Settings:** next tab. | `hotkeys.vimDown` |
+| `Ctrl+Alt+K` | Vim up | **In expanded card:** scroll answer up smoothly. **In Preview:** previous shot. **In Settings:** previous tab. | `hotkeys.vimUp` |
+| `Ctrl+Alt+L` | Vim right / open | **In collapsed pill:** expand card. **In expanded card:** open QuickLook screenshot Preview. **In Preview:** next shot. **In Settings:** next tab. | `hotkeys.vimRight` |
+| `Ctrl+Shift+Q` | Quit | Hides everything, unregisters all global shortcuts, and exits cleanly. | `hotkeys.quit` |
+
+> **Why `Ctrl+Alt+H/J/K/L` instead of `Fn+H/J/K/L`?** macOS's non-privileged `RegisterEventHotKey` API does not expose the hardware `Fn`/Globe modifier key (`Fn` interception requires Input Monitoring permissions / `CGEventTap`). `Ctrl+Alt+H/J/K/L` works everywhere with zero extra permissions, and all 4 bindings are customizable in `config.json`.
+
+## Contextual Preview Keys (Active Only While QuickLook Preview Is Open)
+
+While full-screen Preview is open (and **only** while Preview is open), `lens` temporarily claims these keys so you can triage screenshots rapidly without touching the mouse and without stealing focus from your browser:
+
+| Key | Action | What it does |
+| --- | --- | --- |
+| `Left` / `Up` | Previous shot | Cycles backward through captured screenshots (`0` -> last). |
+| `Right` / `Down` | Next shot | Cycles forward through captured screenshots (last -> `0`). |
+| `Backspace` | Delete active shot | Deletes whichever screenshot you are currently viewing and steps cleanly to the next one (closes Preview if buffer becomes empty). |
+| `Escape` | Close Preview | Dismisses Preview back to the notch card and immediately releases arrow/`Escape`/`Backspace` keys back to macOS. |
+
+## UI & Mouse Controls (Zero Focus Steal)
+
+Every surface — floating notch pill, expanded notch card, Morph Menu, Settings view, QuickLook screenshot preview, and cursor cue — uses nonactivating `FocuslessPanel` windows (`canBecomeKeyWindow = false`, `NSWindowSharingType::None`), so clicking or scrolling never steals focus from fullscreen apps or appears in screen shares.
+
+### Notch Pill & Expanded Header
+
+- **Collapsed notch pill:** Shows capture count and quick toasts while you collect multiple screenshots (`Shot N captured`). Click the pill anytime to expand the notch card.
+- **Collapse (`Minimize` icon):** Shrinks the expanded card smoothly back into the compact notch pill.
+- **Copy (`Copy` / `Copied` pill):** Copies the solution's code block to the clipboard cleanly. Also available at bottom-right as `Copy ^ S A`.
+- **Send (`Send` pill):** Manually submits all buffered screenshots to inference when you are done reviewing them.
+
+### Reviewing & Deleting Screenshots (QuickLook Preview)
+
+- **Delete a specific screenshot directly:** Click the small `X` badge in the top-right corner of any numbered thumbnail (`1`–`10`) in the bottom dock to remove that exact screenshot.
+- **Full-screen Preview (`macOS Preview`-style):** Press `Ctrl+Shift+P` (or click any thumbnail tile in the bottom dock) to open the nonactivating full-screen QuickLook lightbox:
+  - **`<` / `>` (`Prev` / `Next`)**, **`Left` / `Right` arrow keys**, or **numbered pills (`1..N`)**: Cycle through captured screenshots.
+  - **`Delete`** button or **`Backspace`** key: Removes the screenshot currently displayed and steps to the adjacent shot (or closes Preview if none remain).
+  - **`Send All`**: Closes Preview and sends all remaining screenshots immediately.
+  - **`Close` (`X`)**, **`Escape`**, or click the dark backdrop: Returns to the notch card.
+
+### Footer Toolbar & Settings
+
+- **Left `X` (`Hide`):** Hides the overlay immediately with zero animation (same as `Shift+Option+X`).
+- **Center icons:** **New Session**, **Scroll / Click-through toggle**, **Morph Menu** (quick toggles for Mock mode, Window vs Fullscreen bounds, Cursor Cue, Hover-Notch auto-expand, Settings, Quit), and **4-pane Settings** (`General`, `Appearance`, `Shortcuts`, `Privacy` — edits persist to `config.json`).
 
 ## Common workflows
 
-### Taking multiple screenshots of a long problem
+### Capturing multiple screenshots, reviewing, and sending manually
 
-1. Press `Ctrl+Shift+Space` at the top of the problem.
-2. Scroll the browser page and press `Ctrl+Shift+Space` again for each next part (up to 10 shots; identical consecutive shots are skipped).
-3. Pause for 700 ms to send automatically, or press `Ctrl+Shift+Enter` to send right away.
+1. Press `Ctrl+Shift+Space` at the top of the problem — the notch pill briefly shows `Shot 1 captured` and stays collapsed.
+2. Scroll the browser and press `Ctrl+Shift+Space` for each next part (up to 10 shots; identical consecutive shots are skipped).
+3. Press `Ctrl+Shift+P` (or click the collapsed notch pill -> click any thumbnail) to review shots in full-screen Preview. Cycle with `Left`/`Right` arrows or `Ctrl+Alt+H`/`L`, delete unwanted shots with `Backspace` or thumbnail `X`, and press `Esc` to close.
+4. Press `Ctrl+Shift+Enter` or click the **`Send`** button (in the header or Preview) when ready.
 
-### Toggling the overlay panel on and off
+### Instant stealth hide & restore
 
-- Press `Shift+Option+X` to hide the panel while keeping your shots and answer in memory.
-- Press `Shift+Option+X` again to bring the panel back without stealing focus or sending a new request.
+- Press `Shift+Option+X` (or click bottom-left `X`) to disappear immediately (`0 ms`, no collapse animation) while keeping your shots and answer in memory.
+- Press `Shift+Option+X` again to bring the panel back without stealing focus.
 
 ### Scrolling a long answer without leaving the browser
 
-- By default, the panel starts in `click-through` mode so mouse clicks and scrolls pass straight through to the browser.
-- Press `Ctrl+Shift+C` once (the footer changes to `scroll`), move your pointer over the panel, and scroll.
-- Press `Ctrl+Shift+C` again when done so clicks pass through to the browser again.
+- By default, `lens` starts in **Scroll mode** (`click_through = false`), so hovering the expanded card and scrolling with your trackpad or mouse works immediately.
+- Press `Ctrl+Shift+C` (or click the scroll/cursor icon in the footer) whenever you want clicks and scrolls to pass straight through the panel to the app underneath.
 
 ## Customizing shortcuts
 
