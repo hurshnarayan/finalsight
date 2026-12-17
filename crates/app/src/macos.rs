@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
-    encode_shot, hit_test, last_code_block, preview_hit_test, thumbnail_hit, AppendShot, Config,
-    CursorCueRenderer, Error, FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue,
-    NotchRenderer, Overlay, PanelHit, PanelRenderFrame, PanelRenderer, PillLayout, PillMode,
-    PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot,
-    ViewMode, WATER_FADE, WATER_MORPH, WATER_SWELL, WATER_TRAIL,
+    encode_shot, floating_hit_test, last_code_block, preview_hit_test, AppendShot, Config,
+    CursorCueRenderer, Error, FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent,
+    NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit,
+    PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
     copy_text, cursor_location, cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action,
@@ -26,17 +26,16 @@ const TOAST_TTL: Duration = Duration::from_millis(1400);
 const BULGE_TTL: Duration = Duration::from_millis(2400);
 const ATTENTION_TTL: Duration = Duration::from_millis(2600);
 const SAVED_FLASH_TTL: Duration = Duration::from_millis(1400);
-const HOVER_LEAVE_GRACE: Duration = Duration::from_millis(140);
 
 struct Session {
     overlay: MacOverlay,
     cursor_window: FloatingHudWindow,
     preview_window: FloatingHudWindow,
     renderer: PanelRenderer,
-    notch_renderer: NotchRenderer,
     cursor_renderer: CursorCueRenderer,
     preview_renderer: PreviewRenderer,
     notch_queue: NotchQueue,
+    capture_send: mpsc::SyncSender<Request>,
     shots: ShotBuffer,
     inference: Result<Inference>,
     ticker: FrameTicker,
@@ -57,6 +56,10 @@ struct Session {
     expanded: bool,
     click_through: bool,
     panel_dirty: bool,
+    floating_uploaded: bool,
+    last_layout: Option<FloatingLayout>,
+    had_toast: bool,
+    tray_h: Spring,
     view_mode: ViewMode,
     settings_pane: SettingsPane,
     menu_open: bool,
@@ -70,11 +73,6 @@ struct Session {
     saved_until: Option<Instant>,
     cursor_cue_enabled: bool,
     hover_notch_enabled: bool,
-    hover_leave_since: Option<Instant>,
-    pill_w: Spring,
-    pill_h: Spring,
-    pill_margin: Spring,
-    content_reveal: Spring,
     cursor_x: Spring,
     cursor_y: Spring,
     cursor_alpha: Spring,
@@ -164,18 +162,21 @@ impl Session {
         self.expanded = false;
         self.menu_open = false;
         self.view_mode = ViewMode::Solver;
+        self.notice = None;
+        self.finished = None;
+        self.activity = HudActivity::Done;
         self.notch_queue.clear_transient();
         self.notch_queue
             .set_base("Ready", None, HudActivity::Idle, PillMode::Idle);
         self.notch_queue.push(
-            "New session",
-            Some("Buffer cleared".into()),
+            "Started over · Cleared",
+            None,
             HudActivity::Done,
             PillMode::DoneBulge,
             TOAST_TTL,
         );
-        self.cursor_hold_until = None;
-        self.set_status("New session. Capture a shot to start.", HudActivity::Idle);
+        self.cursor_hold_until = Some(Instant::now() + TOAST_TTL);
+        self.panel_dirty = true;
     }
 
     fn copy_solution(&mut self) {
@@ -250,6 +251,11 @@ impl Session {
 
     fn apply_hit(&mut self, session: &Desktop, hit: PanelHit) {
         match hit {
+            PanelHit::CaptureShot => {
+                self.request_capture();
+                self.reveal(session);
+                return;
+            }
             PanelHit::Copy => self.copy_solution(),
             PanelHit::ToggleClickThrough => self.toggle_click_through(),
             PanelHit::ToggleMenu => {
@@ -257,10 +263,9 @@ impl Session {
                 self.panel_dirty = true;
             }
             PanelHit::Collapse => {
-                self.expanded = false;
                 self.menu_open = false;
                 self.view_mode = ViewMode::Solver;
-                self.hover_leave_since = None;
+                self.panel_dirty = true;
             }
             PanelHit::Hide => {
                 self.hide_all();
@@ -273,19 +278,28 @@ impl Session {
                     return;
                 }
                 self.notch_queue.push(
-                    "Capture a shot first",
+                    "Capture first",
                     None,
                     HudActivity::Error,
                     PillMode::Attention,
                     TOAST_TTL,
                 );
-                self.set_status("Capture a shot first", HudActivity::Idle);
+                self.panel_dirty = true;
             }
-            PanelHit::OpenSettings | PanelHit::MenuOpenSettings => {
+            PanelHit::OpenSettings => {
+                self.close_preview();
+                self.menu_open = false;
+                self.view_mode = if self.view_mode == ViewMode::Settings {
+                    ViewMode::Solver
+                } else {
+                    ViewMode::Settings
+                };
+                self.panel_dirty = true;
+            }
+            PanelHit::MenuOpenSettings => {
                 self.close_preview();
                 self.menu_open = false;
                 self.view_mode = ViewMode::Settings;
-                self.expanded = true;
                 self.panel_dirty = true;
             }
             PanelHit::PreviewShot(index) => {
@@ -393,6 +407,9 @@ impl Session {
             HudActivity::Inferring => Some("inferring".into()),
             HudActivity::Done => Some(match self.finished {
                 Some((elapsed, _)) => format!("done {:.1}s", elapsed.as_secs_f64()),
+                None if self.shots.shots().len() == 0 && self.answer.is_empty() => {
+                    "started over".into()
+                }
                 None => "done".into(),
             }),
             HudActivity::Copied => Some("copied".into()),
@@ -468,42 +485,23 @@ impl Session {
 
         match action {
             Action::VimDown => {
-                if !self.expanded {
-                    self.expanded = true;
-                    self.panel_dirty = true;
-                    self.reveal(session);
-                } else {
-                    self.pending_scroll += 72.0;
-                    self.ensure_ticker(session);
-                }
+                self.pending_scroll += 72.0;
+                self.ensure_ticker(session);
             }
             Action::VimUp => {
-                if self.expanded {
-                    self.pending_scroll -= 72.0;
-                    self.ensure_ticker(session);
-                }
+                self.pending_scroll -= 72.0;
+                self.ensure_ticker(session);
             }
             Action::VimRight => {
-                if !self.expanded {
-                    self.expanded = true;
-                    self.panel_dirty = true;
-                    self.reveal(session);
-                } else if self.shots.shots().len() > 0 {
-                    let n = self.shots.shots().len();
+                let n = self.shots.shots().len();
+                if n > 0 {
                     self.open_preview(n - 1);
                 }
             }
-            Action::VimLeft => {
-                if self.menu_open {
-                    self.menu_open = false;
-                    self.panel_dirty = true;
-                    self.reveal(session);
-                } else if self.expanded {
-                    self.expanded = false;
-                    self.hover = None;
-                    self.hover_hit = None;
-                    self.reveal(session);
-                }
+            Action::VimLeft if self.menu_open => {
+                self.menu_open = false;
+                self.panel_dirty = true;
+                self.reveal(session);
             }
             _ => {}
         }
@@ -516,32 +514,27 @@ impl Session {
         self.invalidate_answer();
         let n = self.shots.shots().len();
         let cap = self.shots.capacity();
+        self.notice = None;
         if n == 0 {
             self.close_preview();
+            self.activity = HudActivity::Idle;
             self.notch_queue
                 .set_base("Ready", None, HudActivity::Idle, PillMode::Idle);
-            self.set_status(
-                "All screenshots removed. Capture a shot to start.",
-                HudActivity::Idle,
-            );
         } else {
             if let Some(prev) = self.preview_index {
                 self.preview_index = Some(prev.min(n - 1));
             }
+            self.activity = HudActivity::Idle;
             self.notch_queue.set_base(
-                format!("{n}/{cap} ready"),
+                format!("{n}/{cap}"),
                 None,
                 HudActivity::Idle,
                 PillMode::Idle,
             );
-            self.set_status(
-                format!("{n}/{cap} screenshots ready. Click a thumbnail to review or press Send."),
-                HudActivity::Idle,
-            );
         }
         self.notch_queue.push(
-            format!("Deleted shot #{}", index + 1),
-            Some(format!("{n}/{cap} remaining")),
+            format!("Removed #{}", index + 1),
+            None,
             HudActivity::Done,
             PillMode::Attention,
             TOAST_TTL,
@@ -580,20 +573,60 @@ impl Session {
         }
     }
 
+    fn request_capture(&mut self) {
+        let target = MacCapture::cursor_target(self.config.capture_window_bounds);
+        let request = Request {
+            target,
+            generation: self.generation.load(Ordering::Relaxed),
+        };
+        match self.capture_send.try_send(request) {
+            Ok(()) => {
+                self.notch_queue.set_base(
+                    "Capturing",
+                    None,
+                    HudActivity::Capturing,
+                    PillMode::Processing,
+                );
+                self.activity = HudActivity::Capturing;
+                self.panel_dirty = true;
+            }
+            Err(mpsc::TrySendError::Full(_)) => {
+                self.notch_queue.push(
+                    "Queue full",
+                    None,
+                    HudActivity::Error,
+                    PillMode::Attention,
+                    ATTENTION_TTL,
+                );
+                self.activity = HudActivity::Error;
+                self.panel_dirty = true;
+            }
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                self.notch_queue.push(
+                    "Capture offline",
+                    None,
+                    HudActivity::Error,
+                    PillMode::Attention,
+                    ATTENTION_TTL,
+                );
+                self.activity = HudActivity::Error;
+                self.panel_dirty = true;
+            }
+        }
+    }
+
     fn hide_all(&mut self) {
         self.visible = false;
         self.expanded = false;
+        self.floating_uploaded = false;
+        self.last_layout = None;
         self.menu_open = false;
         self.hover = None;
         self.hover_hit = None;
         self.pending_scroll = 0.0;
-        self.hover_leave_since = None;
         self.close_preview();
         self.ticker.stop();
-        self.pill_w.jump(88.0);
-        self.pill_h.jump(14.0);
-        self.pill_margin.jump(5.0);
-        self.content_reveal.jump(0.0);
+        self.tray_h.jump(0.0);
         self.menu_reveal.jump(0.0);
         self.cursor_alpha.jump(0.0);
         self.cursor_primed = false;
@@ -609,40 +642,12 @@ impl Session {
             self.visible = true;
             self.panel_dirty = true;
             self.last_tick = now;
-            self.pill_w.jump(88.0);
-            self.pill_h.jump(14.0);
-            self.pill_margin.jump(5.0);
-            self.content_reveal.jump(0.0);
             self.cursor_primed = false;
         }
         if self.activity.is_processing() {
             self.cursor_hold_until = None;
         }
         self.step_frame(session, now);
-    }
-
-    fn step_hover_notch(&mut self, now: Instant) {
-        if !self.hover_notch_enabled || self.menu_open || self.view_mode == ViewMode::Settings {
-            self.hover_leave_since = None;
-            return;
-        }
-        if !self.expanded {
-            if self.overlay.pointer_in_notch() {
-                self.expanded = true;
-                self.panel_dirty = true;
-                self.hover_leave_since = None;
-            }
-        } else if !self.activity.is_processing() && self.click_through {
-            if self.overlay.pointer_in_panel() || self.overlay.pointer_in_notch() {
-                self.hover_leave_since = None;
-            } else {
-                let since = *self.hover_leave_since.get_or_insert(now);
-                if now.duration_since(since) >= HOVER_LEAVE_GRACE {
-                    self.expanded = false;
-                    self.hover_leave_since = None;
-                }
-            }
-        }
     }
 
     fn step_frame(&mut self, session: &Desktop, now: Instant) {
@@ -652,8 +657,6 @@ impl Session {
         }
         let dt = now.saturating_duration_since(self.last_tick).as_secs_f32();
         self.last_tick = now;
-
-        self.step_hover_notch(now);
 
         if self.saved_until.is_some_and(|until| now >= until) {
             self.saved_until = None;
@@ -668,36 +671,61 @@ impl Session {
         }
 
         let queue_pending = self.notch_queue.prune(now);
+        if queue_pending != self.had_toast {
+            self.had_toast = queue_pending;
+            self.panel_dirty = true;
+        }
+        if !queue_pending
+            && self.activity == HudActivity::Done
+            && self.shots.shots().len() == 0
+            && self.answer.is_empty()
+        {
+            self.activity = HudActivity::Idle;
+        }
         let (_, _, pill_activity, queue_mode, _) = self.notch_queue.current();
-        let target_mode = if self.expanded {
-            PillMode::Expanded
-        } else {
-            queue_mode
-        };
 
         if self.activity.is_processing() || pill_activity.is_processing() {
             self.phase = (self.phase + dt * 2.7) % (std::f32::consts::TAU * 16.0);
         }
 
-        let notch_width = cursor_screen(self.main)
-            .ok()
-            .and_then(|s| s.notch.map(|n| n.width as f32))
-            .unwrap_or(0.0);
-        let (target_w, target_h, target_margin) = target_mode.target_dimensions(notch_width);
-        let size_spec = if self.expanded {
-            WATER_MORPH
+        let max_canvas_h = cursor_screen(self.main)
+            .map(|s| (s.visible.size.height as f32 - 24.0).clamp(320.0, 1200.0) as u32)
+            .unwrap_or(760);
+        let shot_count = self.shots.shots().len();
+        let has_answer = !self.answer.is_empty()
+            || (self.activity == HudActivity::Error && self.notice.is_some());
+        let body_text = if !self.answer.is_empty() {
+            self.answer.as_str()
         } else {
-            WATER_SWELL
+            self.notice.as_deref().unwrap_or_default()
         };
-        self.pill_w.step_to(target_w, size_spec, dt);
-        self.pill_h.step_to(target_h, size_spec, dt);
-        self.pill_margin.step_to(target_margin, WATER_MORPH, dt);
-        let reveal_target = if self.expanded && self.pill_h.x >= 56.0 {
-            1.0
+        let mut target_layout = self.renderer.measure_floating_layout(
+            body_text,
+            shot_count,
+            self.activity.is_processing(),
+            has_answer,
+            queue_pending,
+            self.view_mode,
+            self.menu_open,
+            max_canvas_h,
+        );
+        let target_tray_h = target_layout.tray.map_or(0.0, |t| t.h as f32);
+        if target_tray_h > 0.0 && self.tray_h.x < 1.0 {
+            self.tray_h.jump(52.0_f32.min(target_tray_h));
+        }
+        if target_tray_h <= 0.0 {
+            self.tray_h.jump(0.0);
         } else {
-            0.0
-        };
-        self.content_reveal.step_to(reveal_target, WATER_FADE, dt);
+            self.tray_h.step_to(target_tray_h, WATER_MORPH, dt);
+        }
+        if let Some(ref mut tray_box) = target_layout.tray {
+            let anim_h = (self.tray_h.x.round() as u32).clamp(64, max_canvas_h);
+            tray_box.h = anim_h as i32;
+            tray_box.dock_y = tray_box.by + tray_box.h - 44;
+            tray_box.footer_y = tray_box.by + tray_box.h - 32;
+            target_layout.canvas_h =
+                (target_layout.bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP) as u32 + anim_h;
+        }
         self.menu_reveal
             .step_to(if self.menu_open { 1.0 } else { 0.0 }, WATER_FADE, dt);
 
@@ -722,19 +750,16 @@ impl Session {
         self.cursor_alpha
             .step_to(if show_cursor { 1.0 } else { 0.0 }, WATER_FADE, dt);
 
-        self.draw_all(target_mode, now);
+        self.draw_floating(target_layout, has_answer, queue_pending, now);
+        let _ = queue_mode;
 
         let still_animating = self.activity.is_processing()
-            || self.hover_notch_enabled
             || self.saved_until.is_some()
             || self.pending_scroll.abs() > 0.01
             || self.panel_dirty
             || queue_pending
             || show_cursor
-            || !self.pill_w.settled()
-            || !self.pill_h.settled()
-            || !self.pill_margin.settled()
-            || !self.content_reveal.settled()
+            || !self.tray_h.settled()
             || !self.menu_reveal.settled()
             || self.cursor_alpha.x > 0.01
             || !self.cursor_alpha.settled();
@@ -765,93 +790,85 @@ impl Session {
             .unwrap_or(2.0);
         let scale_f32 = scale as f32;
         self.renderer.set_scale(scale_f32);
-        self.notch_renderer.set_scale(scale_f32);
         self.cursor_renderer.set_scale(scale_f32);
         scale
     }
 
-    fn draw_all(&mut self, mode: PillMode, now: Instant) {
+    fn draw_floating(
+        &mut self,
+        layout: FloatingLayout,
+        has_answer: bool,
+        has_toast: bool,
+        now: Instant,
+    ) {
         let scale = self.sync_backing_scale();
-        let show_card = self.expanded || self.pill_h.x > 64.0;
-
-        if show_card {
-            let count = self.shots.shots().len();
-            let footer = FooterStatus {
-                shot_count: count,
-                max_shots: self.shots.capacity(),
-                model: self.model.clone(),
-                finished: self.finished,
-                click_through: self.click_through,
-                has_code: self.code.is_some()
-                    || last_code_block(&self.answer).is_some_and(|c| !c.trim().is_empty()),
-            };
-            let text = self.notice.as_deref().unwrap_or_else(|| {
-                if self.answer.is_empty() {
-                    "Ready. Press Ctrl+Shift+Space to capture."
-                } else {
-                    &self.answer
-                }
-            });
-            let morphing = !self.pill_w.settled() || !self.pill_h.settled() || !self.expanded;
-            let shimmer_due = self.activity.is_processing()
-                && now.duration_since(self.last_shimmer) >= Duration::from_millis(66);
-            let needs_panel = self.panel_dirty
-                || shimmer_due
-                || morphing
-                || !self.content_reveal.settled()
-                || !self.menu_reveal.settled();
-            if needs_panel {
-                if shimmer_due {
-                    self.last_shimmer = now;
-                }
-                self.panel_dirty = false;
-                let snapshot = self.settings_snapshot();
-                let saved_flash = self.saved_until.is_some_and(|until| now < until);
-                let morph_size = morphing.then_some((self.pill_w.x, self.pill_h.x));
-                let shown = self
-                    .renderer
-                    .render_morph_frame_premultiplied(
-                        &PanelRenderFrame {
-                            text,
-                            shots: &self.shots,
-                            footer: &footer,
-                            activity: self.activity,
-                            phase: self.phase,
-                            reveal: self.content_reveal.x,
-                            view_mode: self.view_mode,
-                            settings_pane: self.settings_pane,
-                            settings: &snapshot,
-                            menu_open: self.menu_open,
-                            menu_reveal: self.menu_reveal.x,
-                            hover: self.hover,
-                            saved_flash,
-                        },
-                        morph_size,
-                    )
-                    .and_then(|frame| self.overlay.show_at_notch_premultiplied(&frame, scale, 1.0));
-                if let Err(error) = shown {
-                    eprintln!("lens: Could not display the notch screen. {error}");
-                }
-            }
+        let count = self.shots.shots().len();
+        let footer = FooterStatus {
+            shot_count: count,
+            max_shots: self.shots.capacity(),
+            model: self.model.clone(),
+            finished: self.finished,
+            click_through: self.click_through,
+            has_code: self.code.is_some()
+                || last_code_block(&self.answer).is_some_and(|c| !c.trim().is_empty()),
+        };
+        let text = if !self.answer.is_empty() {
+            self.answer.as_str()
         } else {
-            let (title, sub, pill_act, _, queued) = self.notch_queue.current();
-            let layout = PillLayout {
-                body_width: self.pill_w.x,
-                body_height: self.pill_h.x,
-                top_margin: self.pill_margin.x,
-                mode,
-                phase: self.phase,
-                opacity: self.config.opacity,
-            };
-            if let Ok(pill_img) = self
-                .notch_renderer
-                .render_premultiplied(title, sub, pill_act, queued, layout)
-            {
-                if let Err(error) = self
-                    .overlay
-                    .show_at_notch_premultiplied(&pill_img, scale, 1.0)
-                {
-                    eprintln!("lens: Could not display the notch pill. {error}");
+            self.notice.as_deref().unwrap_or_default()
+        };
+        let shimmer_due = self.activity.is_processing()
+            && now.duration_since(self.last_shimmer) >= Duration::from_millis(66);
+        let needs_panel = !self.floating_uploaded
+            || self.panel_dirty
+            || shimmer_due
+            || !self.menu_reveal.settled()
+            || self.last_layout != Some(layout);
+
+        if needs_panel {
+            if shimmer_due {
+                self.last_shimmer = now;
+            }
+            self.panel_dirty = false;
+            self.last_layout = Some(layout);
+            let snapshot = self.settings_snapshot();
+            let saved_flash = self.saved_until.is_some_and(|until| now < until);
+            let (toast_title, _, _, _, _) = self.notch_queue.current();
+            let status_badge = (has_toast && !self.activity.is_processing()).then_some(toast_title);
+            let shown = self
+                .renderer
+                .render_floating_premultiplied(
+                    &PanelRenderFrame {
+                        text,
+                        shots: &self.shots,
+                        footer: &footer,
+                        activity: self.activity,
+                        phase: self.phase,
+                        reveal: 1.0,
+                        view_mode: self.view_mode,
+                        settings_pane: self.settings_pane,
+                        settings: &snapshot,
+                        menu_open: self.menu_open,
+                        menu_reveal: self.menu_reveal.x,
+                        hover: self.hover,
+                        saved_flash,
+                    },
+                    layout,
+                    has_answer,
+                    status_badge,
+                )
+                .and_then(|frame| {
+                    self.overlay.show_top_center_premultiplied(
+                        &frame,
+                        scale,
+                        1.0,
+                        f64::from(layout.bar_y),
+                    )
+                });
+            match shown {
+                Ok(()) => self.floating_uploaded = true,
+                Err(error) => {
+                    eprintln!("lens: Could not display floating bar. {error}");
                 }
             }
         }
@@ -915,16 +932,17 @@ pub fn run(config: Config, check: bool) -> Result<()> {
     };
     let hotkeys_for_run = config.hotkeys.clone();
 
+    let (send, receive) = mpsc::sync_channel::<Request>(10);
     let session = Arc::new(MainThreadBound::new(
         RefCell::new(Session {
             overlay: MacOverlay::new()?,
             cursor_window: FloatingHudWindow::new_cursor(main)?,
             preview_window: FloatingHudWindow::new_preview(main)?,
             renderer,
-            notch_renderer: NotchRenderer::with_scale(initial_scale)?,
             cursor_renderer: CursorCueRenderer::with_scale(initial_scale)?,
             preview_renderer: PreviewRenderer::new()?,
             notch_queue,
+            capture_send: send.clone(),
             shots,
             inference,
             ticker: FrameTicker::new(main),
@@ -945,6 +963,10 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             expanded: false,
             click_through: false,
             panel_dirty: true,
+            floating_uploaded: false,
+            last_layout: None,
+            had_toast: false,
+            tray_h: Spring::at(0.0),
             view_mode: ViewMode::Solver,
             settings_pane: SettingsPane::General,
             menu_open: false,
@@ -958,11 +980,6 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             saved_until: None,
             cursor_cue_enabled: true,
             hover_notch_enabled: false,
-            hover_leave_since: None,
-            pill_w: Spring::at(88.0),
-            pill_h: Spring::at(14.0),
-            pill_margin: Spring::at(5.0),
-            content_reveal: Spring::at(0.0),
             cursor_x: Spring::at(0.0),
             cursor_y: Spring::at(0.0),
             cursor_alpha: Spring::at(0.0),
@@ -982,9 +999,12 @@ pub fn run(config: Config, check: bool) -> Result<()> {
         };
         let mut state = session.get(main).borrow_mut();
         if state.visible
-            && state.expanded
             && state.view_mode == ViewMode::Solver
             && !state.menu_open
+            && state
+                .last_layout
+                .and_then(|l| l.tray)
+                .is_some_and(|t| !t.show_cta)
         {
             state.pending_scroll += delta;
             state.ensure_ticker(&session);
@@ -997,15 +1017,21 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             return;
         };
         let mut state = session.get(main).borrow_mut();
-        if state.visible && state.expanded {
+        if state.visible {
+            let Some(layout) = state.last_layout else {
+                return;
+            };
             let hit = pos.and_then(|(x, y)| {
-                let count = state.shots.shots().len();
-                hit_test(state.view_mode, state.settings_pane, state.menu_open, x, y).or_else(
-                    || {
-                        (state.view_mode == ViewMode::Solver && !state.menu_open)
-                            .then(|| thumbnail_hit(x, y, count))
-                            .flatten()
-                    },
+                floating_hit_test(
+                    layout.canvas_w,
+                    layout.bar_y,
+                    layout.tray,
+                    state.view_mode,
+                    state.settings_pane,
+                    state.menu_open,
+                    x,
+                    y,
+                    state.shots.shots().len(),
                 )
             });
             if hit != state.hover_hit || (hit.is_none() && state.hover.is_some()) {
@@ -1026,19 +1052,20 @@ pub fn run(config: Config, check: bool) -> Result<()> {
         if !state.visible {
             return;
         }
-        if !state.expanded {
-            state.expanded = true;
-            state.panel_dirty = true;
-            state.reveal(&session);
+        let Some(layout) = state.last_layout else {
             return;
-        }
-        let count = state.shots.shots().len();
-        let hit =
-            hit_test(state.view_mode, state.settings_pane, state.menu_open, x, y).or_else(|| {
-                (state.view_mode == ViewMode::Solver && !state.menu_open)
-                    .then(|| thumbnail_hit(x, y, count))
-                    .flatten()
-            });
+        };
+        let hit = floating_hit_test(
+            layout.canvas_w,
+            layout.bar_y,
+            layout.tray,
+            state.view_mode,
+            state.settings_pane,
+            state.menu_open,
+            x,
+            y,
+            state.shots.shots().len(),
+        );
         if let Some(hit) = hit {
             state.apply_hit(&session, hit);
         }
@@ -1116,7 +1143,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 }
                 Some(PreviewHit::Delete) => {
                     state.delete_shot(idx);
-                    state.draw_all(PillMode::Expanded, Instant::now());
+                    state.reveal(&session);
                 }
                 Some(PreviewHit::SendAll) => {
                     state.close_preview();
@@ -1129,7 +1156,6 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             }
         });
 
-    let (send, receive) = mpsc::sync_channel::<Request>(10);
     let capture_session = Arc::clone(&session);
     std::thread::Builder::new()
         .name("lens-capture".into())
@@ -1173,12 +1199,9 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                                     state.preview_index = Some(n.saturating_sub(1));
                                     state.draw_preview();
                                 }
-                                (
-                                    format!(
-                                        "{n}/{cap} screenshots ready. Click a thumbnail to review or press Send."
-                                    ),
-                                    HudActivity::Idle,
-                                )
+                                state.notice = None;
+                                state.activity = HudActivity::Idle;
+                                (String::new(), HudActivity::Idle)
                             }
                             AppendShot::Duplicate => {
                                 state.notch_queue.push(
@@ -1208,7 +1231,13 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                             (error.to_string(), HudActivity::Error)
                         }
                     };
-                    state.set_status(message, activity);
+                    if message.is_empty() {
+                        state.notice = None;
+                        state.activity = activity;
+                    } else {
+                        state.set_status(message, activity);
+                    }
+                    state.panel_dirty = true;
                     state.reveal(&session);
                 });
             }
@@ -1219,42 +1248,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
         let mut state = session.get(main).borrow_mut();
         match action {
             Action::Capture => {
-                let target = MacCapture::cursor_target(state.config.capture_window_bounds);
-                let request = Request {
-                    target,
-                    generation: state.generation.load(Ordering::Relaxed),
-                };
-                match send.try_send(request) {
-                    Ok(()) => {
-                        state.notch_queue.set_base(
-                            "Capturing",
-                            None,
-                            HudActivity::Capturing,
-                            PillMode::Processing,
-                        );
-                        state.set_status("Capturing…", HudActivity::Capturing);
-                    }
-                    Err(mpsc::TrySendError::Full(_)) => {
-                        state.notch_queue.push(
-                            "Capture queue full",
-                            None,
-                            HudActivity::Error,
-                            PillMode::Attention,
-                            ATTENTION_TTL,
-                        );
-                        state.set_status("The capture queue is full", HudActivity::Error);
-                    }
-                    Err(mpsc::TrySendError::Disconnected(_)) => {
-                        state.notch_queue.push(
-                            "Capture worker offline",
-                            None,
-                            HudActivity::Error,
-                            PillMode::Attention,
-                            ATTENTION_TTL,
-                        );
-                        state.set_status("Capture worker is unavailable", HudActivity::Error);
-                    }
-                }
+                state.request_capture();
                 state.reveal(&session);
             }
             Action::Send => {
@@ -1287,7 +1281,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 let cap = state.shots.capacity();
                 if n > 0 {
                     state.notch_queue.set_base(
-                        format!("{n}/{cap} ready"),
+                        format!("{n}/{cap}"),
                         None,
                         HudActivity::Idle,
                         PillMode::Idle,
@@ -1296,16 +1290,15 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                         state.preview_index = Some(idx.min(n - 1));
                         state.draw_preview();
                     }
-                    state.set_status(
-                        format!("{n}/{cap} screenshots ready. Click a thumbnail to review or press Send."),
-                        HudActivity::Idle,
-                    );
+                    state.notice = None;
+                    state.activity = HudActivity::Idle;
                 } else {
                     state.close_preview();
                     state
                         .notch_queue
                         .set_base("Ready", None, HudActivity::Idle, PillMode::Idle);
-                    state.set_status("Capture a shot to start", HudActivity::Idle);
+                    state.notice = None;
+                    state.activity = HudActivity::Idle;
                 }
                 state.reveal(&session);
             }
@@ -1337,7 +1330,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             Action::PreviewDelete => {
                 if let Some(idx) = state.preview_index {
                     state.delete_shot(idx);
-                    state.draw_all(PillMode::Expanded, Instant::now());
+                    state.reveal(&session);
                 }
             }
             Action::VimLeft | Action::VimDown | Action::VimUp | Action::VimRight => {
