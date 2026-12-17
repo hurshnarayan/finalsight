@@ -16,6 +16,13 @@ Use the installed `caveman` skill in `full` mode for responses unless the user r
 - Verify changed behavior with focused checks and tests. Add a regression test for significant bugs. Use synthetic fixtures, mock network responses, and real desktop acceptance where appropriate. Identify cached results and unverified platforms. Keep benchmark and experiment records under [benchmarks](benchmarks/README.md) and significant failures in [docs/development/failures.md](docs/development/failures.md).
 - Measure startup, memory, CPU, size and latency once the relevant workflows exist. Preserve correctness, focus, accessibility and responsiveness when tuning. Use comparable workloads and disclose measurement limits.
 
+## UI and visual design
+
+- **Icons (no dashes or emojis):** Never use emojis, Unicode pictographs, dashes (`-`, `—`), asterisks, or ASCII glyphs as UI icons, bullets, or status markers. Use 24x24 Lucide-style stroke vector icons (`stroke-width: 1.75`, round caps and joins — the same vector style used in Hex's `icons.rs`) drawn directly with `tiny-skia` (`PathBuilder` + `Stroke`) rather than adding Material Icons, Font Awesome, or external icon-font dependencies. Keep UI icons monochrome and tinted by semantic text/accent tokens at 12, 14, or 16 px.
+- **Typography:** Use sans-serif (`Inter` / `SF Pro`-style via `cosmic-text`) for prose, headings (`600`–`700` weight), and UI labels. Reserve monospace strictly for code blocks, inline code, and keycaps. Keep UI copy terse and scannable.
+- **Dark glass palette and surfaces:** Follow the dark-only palette (`#0A0A0A`–`#111111` base, `#1A1A1A` cards and code containers, `#222222` borders, `#FFFFFF` primary text, `#888888`–`#AAAAAA` secondary text, `#6C5CE7`–`#A78BFA` violet accent). Give the overlay a 12–16 px corner radius with concentric inner radii on cards, thumbnails, and chips, a crisp outer border/seal, and a subtle top inner rim highlight so it stays legible over bright web pages.
+- **Layout and timers:** Use a 4 pt spacing scale (`4, 8, 12, 16, 24`). Keep thumbnails and the status footer fixed while the response body scrolls. Keep the 700 ms debounce as the sole timer for scheduling capture or inference work; a transient UI animation ticker may run only while water-physics springs, active processing waves, or cursor cues are visible and must stop when idle or hidden.
+
 ## Services, security and privacy
 
 - Local and hosted solutions are both valid. For cloud services, external APIs, databases, authentication, object storage, hosted AI and analytics, evaluate latency, scale, availability, operational cost, maintenance, security, privacy and user experience. Choose the smallest suitable setup and avoid unnecessary vendor lock-in.
