@@ -23,7 +23,8 @@ const SIDEBAR_W: i32 = 200;
 pub const SETTINGS_WIN_W: u32 = 820;
 pub const SETTINGS_WIN_H: u32 = 560;
 
-pub const FLOAT_BAR_W: i32 = 680;
+pub const FLOAT_BAR_COMPACT_W: i32 = 500;
+pub const FLOAT_BAR_W: i32 = 644;
 pub const FLOAT_BAR_H: i32 = 44;
 pub const FLOAT_BAR_GAP: i32 = 10;
 pub const FLOAT_SHOT_W: u32 = 122;
@@ -1403,9 +1404,23 @@ pub fn solver_bottom_buttons_in(pbox: PanelBox) -> [(PanelHit, Rect); 6] {
     ]
 }
 
+/// Whether the Solve action pill is currently needed (`processing` or unsubmitted shots).
+pub const fn floating_bar_shows_solve(
+    shot_count: usize,
+    processing: bool,
+    has_answer: bool,
+) -> bool {
+    processing || (shot_count > 0 && !has_answer)
+}
+
 /// Floating bar bounds left-aligned with the dynamic tray below (`x = 0`).
-pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
-    let w = FLOAT_BAR_W.min(canvas_w as i32);
+pub fn floating_bar_rect_for(canvas_w: u32, bar_y: i32, show_solve: bool) -> Rect {
+    let target = if show_solve {
+        FLOAT_BAR_W
+    } else {
+        FLOAT_BAR_COMPACT_W
+    };
+    let w = target.min(canvas_w as i32);
     Rect {
         x: 0,
         y: bar_y,
@@ -1414,49 +1429,67 @@ pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
     }
 }
 
-/// Clickable controls inside the spacious top floating bar (`Capture`, `Start over`, `Solve`, `Settings`).
-pub fn floating_bar_buttons(canvas_w: u32, bar_y: i32) -> [(PanelHit, Rect); 4] {
-    let bar = floating_bar_rect(canvas_w, bar_y);
+/// Floating bar bounds left-aligned with the dynamic tray below (`x = 0`).
+pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
+    floating_bar_rect_for(canvas_w, bar_y, true)
+}
+
+/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`, `Settings`).
+pub fn floating_bar_buttons_for(
+    canvas_w: u32,
+    bar_y: i32,
+    show_solve: bool,
+) -> Vec<(PanelHit, Rect)> {
+    let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
     let x0 = bar.x;
     let y = bar.y + 6;
-    [
+    let mut out = vec![
         (
             PanelHit::CaptureShot,
             Rect {
-                x: x0 + 18,
+                x: x0 + 16,
                 y,
-                width: 248,
+                width: 252,
                 height: 32,
             },
         ),
         (
             PanelHit::NewSession,
             Rect {
-                x: x0 + 292,
+                x: x0 + 282,
                 y,
                 width: 152,
                 height: 32,
             },
         ),
-        (
+    ];
+    if show_solve {
+        out.push((
             PanelHit::SendNow,
             Rect {
-                x: x0 + 470,
+                x: x0 + 448,
                 y,
                 width: 132,
                 height: 32,
             },
-        ),
-        (
-            PanelHit::OpenSettings,
-            Rect {
-                x: x0 + bar.width as i32 - 50,
-                y: bar.y + 7,
-                width: 32,
-                height: 30,
-            },
-        ),
-    ]
+        ));
+    }
+    out.push((
+        PanelHit::OpenSettings,
+        Rect {
+            x: x0 + bar.width as i32 - 48,
+            y: bar.y + 7,
+            width: 32,
+            height: 30,
+        },
+    ));
+    out
+}
+
+/// Clickable controls inside the full floating bar (`Capture`, `Start over`, `Solve`, `Settings`).
+pub fn floating_bar_buttons(canvas_w: u32, bar_y: i32) -> [(PanelHit, Rect); 4] {
+    let btns = floating_bar_buttons_for(canvas_w, bar_y, true);
+    [btns[0], btns[1], btns[2], btns[3]]
 }
 
 /// Hit-test screenshot thumbnails stacked horizontally above the floating bar.
@@ -1553,6 +1586,7 @@ pub fn floating_hit_test(
     x: f32,
     y: f32,
     shot_count: usize,
+    show_solve: bool,
 ) -> Option<PanelHit> {
     if menu_open {
         if let Some(pbox) = tray {
@@ -1564,7 +1598,7 @@ pub fn floating_hit_test(
             return Some(hit);
         }
     }
-    for (hit, rect) in floating_bar_buttons(canvas_w, bar_y) {
+    for (hit, rect) in floating_bar_buttons_for(canvas_w, bar_y, show_solve) {
         if in_rect(rect, x, y) {
             return Some(hit);
         }

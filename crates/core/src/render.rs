@@ -2,7 +2,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use cosmic_text::{
-    Attrs, Buffer, Color, Family, FontSystem, Metrics, Scroll, Shaping, SwashCache, Weight,
+    Attrs, Buffer, Color, Family, FontSystem, Metrics, Scroll, Shaping, SwashCache, Weight, Wrap,
 };
 use image::ImageFormat;
 use tiny_skia::{
@@ -16,11 +16,12 @@ use crate::hud::{
 };
 use crate::icons::{draw_icon, Icon};
 use crate::settings_ui::{
-    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons, floating_bar_rect,
-    floating_tray_buttons, hover_in, solver_bottom_buttons_in, solver_header_buttons_in,
-    solver_top_pill_tint, water_chip_tint, PanelBox, PanelHit, SettingsPane, TextPainter,
-    UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W, FLOAT_SHOTS_ROW_H,
-    FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W, SETTINGS_WIN_H, SETTINGS_WIN_W,
+    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons_for, floating_bar_rect,
+    floating_bar_rect_for, floating_bar_shows_solve, floating_tray_buttons, hover_in,
+    solver_bottom_buttons_in, solver_header_buttons_in, solver_top_pill_tint, water_chip_tint,
+    PanelBox, PanelHit, SettingsPane, TextPainter, UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP,
+    FLOAT_BAR_H, FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W,
+    SETTINGS_WIN_H, SETTINGS_WIN_W,
 };
 use crate::swirl::draw_static_dot_grid;
 use crate::theme::{
@@ -124,6 +125,7 @@ impl PanelRenderer {
             &mut font,
             Metrics::new(font_size * scale, font_size * 1.46 * scale),
         );
+        body.set_wrap(&mut font, Wrap::WordOrGlyph);
         set_scaled_size(
             &mut body,
             &mut font,
@@ -315,11 +317,13 @@ impl PanelRenderer {
         max_canvas_h: u32,
     ) -> FloatingLayout {
         let bar_y = if shot_count > 0 { FLOAT_SHOTS_ROW_H } else { 0 };
+        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer);
         let has_tray = processing || has_answer || view_mode == ViewMode::Settings || menu_open;
         if !has_tray {
             let toast_h = if has_toast { FLOAT_BAR_GAP + 30 } else { 0 };
+            let canvas_w = floating_bar_rect_for(FLOAT_TRAY_W as u32, bar_y, show_solve).width;
             return FloatingLayout {
-                canvas_w: FLOAT_BAR_W as u32,
+                canvas_w,
                 canvas_h: (bar_y + FLOAT_BAR_H + toast_h) as u32,
                 bar_y,
                 tray: None,
@@ -356,7 +360,7 @@ impl PanelRenderer {
             }
             let measured =
                 (Self::measured_buffer_height_pt(&self.body, self.scale).ceil() as u32).max(48);
-            (18 + FLOAT_TRAY_HEADER_H as u32 + measured + 52).clamp(136, max_tray_h)
+            (18 + FLOAT_TRAY_HEADER_H as u32 + measured + 58).clamp(136, max_tray_h)
         };
         FloatingLayout {
             canvas_w,
@@ -388,15 +392,18 @@ impl PanelRenderer {
             self.retain_thumbnails(spec.shots);
         }
 
-        self.draw_floating_top_bar(&mut frame, spec, layout.canvas_w, layout.bar_y);
+        self.draw_floating_top_bar(&mut frame, spec, layout.canvas_w, layout.bar_y, has_answer);
 
         if let Some(pbox) = layout.tray {
             self.draw_floating_tray(&mut frame, spec, pbox, has_answer, status_badge);
         } else if let Some(toast) = status_badge {
+            let show_solve =
+                floating_bar_shows_solve(shot_count, spec.activity.is_processing(), has_answer);
             self.draw_floating_toast(
                 &mut frame,
                 layout.canvas_w,
                 layout.bar_y,
+                show_solve,
                 toast,
                 spec.activity,
             );
@@ -522,8 +529,13 @@ impl PanelRenderer {
         spec: &PanelRenderFrame<'_>,
         canvas_w: u32,
         bar_y: i32,
+        has_answer: bool,
     ) {
-        let bar = floating_bar_rect(canvas_w, bar_y);
+        let shot_count = spec.shots.shots().len();
+        let has_content = shot_count > 0 || !spec.text.is_empty();
+        let processing = spec.activity.is_processing();
+        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer);
+        let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
         let accent = spec.activity.accent();
         let bar_alpha = self.opacity.clamp(176, 212);
         // Clean Hex glass shell with zero hard pill borders.
@@ -535,28 +547,17 @@ impl PanelRenderer {
             spec.activity.is_processing().then_some(accent),
         );
 
-        let shot_count = spec.shots.shots().len();
-        let has_content = shot_count > 0 || !spec.text.is_empty();
-        let has_answer = !spec.text.is_empty() && !text_is_waiting_stub(spec.text);
-        let processing = spec.activity.is_processing();
-
-        for (hit, rect) in floating_bar_buttons(canvas_w, bar_y) {
+        for (hit, rect) in floating_bar_buttons_for(canvas_w, bar_y, show_solve) {
             let hovered = hover_in(rect, spec.hover);
             match hit {
                 PanelHit::CaptureShot => {
                     if hovered {
                         fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
                     }
-                    let shot_label = if processing || (has_answer && shot_count > 0) {
-                        "Screenshot"
-                    } else if has_answer {
-                        "Screenshot your code"
+                    let shot_label = if shot_count == 0 {
+                        "Take Screenshot"
                     } else {
-                        match shot_count {
-                            0 => "Take first screenshot",
-                            1 => "Take second screenshot",
-                            _ => "Take next screenshot",
-                        }
+                        "Take Another Screenshot"
                     };
                     self.draw_sized_label(
                         frame,
@@ -564,7 +565,7 @@ impl PanelRenderer {
                         Rect {
                             x: rect.x + 10,
                             y: rect.y + 8,
-                            width: 158,
+                            width: 162,
                             height: 18,
                         },
                         12.0,
@@ -573,7 +574,7 @@ impl PanelRenderer {
                     );
                     self.draw_vector_keycaps(
                         frame,
-                        rect.x + 174,
+                        rect.x + 176,
                         rect.y + 6,
                         &[
                             KeyCap::Vec(Icon::KeyCtrl),
@@ -619,13 +620,7 @@ impl PanelRenderer {
                     if hovered {
                         fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
                     }
-                    let label = if processing {
-                        "Solving"
-                    } else if has_answer {
-                        "Debug"
-                    } else {
-                        "Solve"
-                    };
+                    let label = if processing { "Solving" } else { "Solve" };
                     let ink = if processing {
                         Color::rgb(WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2])
                     } else if shot_count > 0 || hovered {
@@ -769,10 +764,11 @@ impl PanelRenderer {
         frame: &mut Canvas,
         canvas_w: u32,
         bar_y: i32,
+        show_solve: bool,
         message: &str,
         activity: HudActivity,
     ) {
-        let bar = floating_bar_rect(canvas_w, bar_y);
+        let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
         let w = 228_u32.min(bar.width);
         let h = 30_u32;
         let x = bar.x + ((bar.width as i32 - w as i32) / 2).max(0);
@@ -936,7 +932,7 @@ impl PanelRenderer {
         }
 
         let body_top = pbox.by + 18 + FLOAT_TRAY_HEADER_H;
-        let body_h = (pbox.dock_y - body_top - 8).max(40) as u32;
+        let body_h = (pbox.dock_y - body_top - 10).max(40) as u32;
         if show_wait {
             self.draw_tray_loading_cues(frame, content_x, body_top, content_w, spec.phase, accent);
         } else {
@@ -1793,12 +1789,23 @@ impl PanelRenderer {
     fn relayout_text(&mut self, text: &str) {
         self.text.clear();
         self.text.push_str(text);
+        let width_pt = self
+            .body
+            .size()
+            .0
+            .unwrap_or(CONTENT_WIDTH as f32 * self.scale)
+            / self.scale;
+        let char_w = (self.font_size * 0.62).max(6.0);
+        let code_cols = ((width_pt / char_w).floor() as usize)
+            .saturating_sub(5)
+            .clamp(40, 96);
         shape_markdown_into(
             &mut self.body,
             &mut self.font,
             self.sans,
             &mut self.line_kinds,
             text,
+            code_cols,
         );
     }
 
@@ -2367,12 +2374,206 @@ fn draw_skeleton_shimmer(
     }
 }
 
+fn read_brace_group(text: &str, start: usize) -> Option<(&str, usize)> {
+    let slice = text.get(start..)?.strip_prefix('{')?;
+    let mut depth = 1usize;
+    for (idx, ch) in slice.char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some((&slice[..idx], start + 1 + idx + 1));
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn sanitize_latex_line(line: &str) -> String {
+    if !line.contains('$') && !line.contains('\\') {
+        return line.to_string();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0usize;
+    let bytes = line.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'$' {
+            i += 1;
+            continue;
+        }
+        if bytes[i] == b'\\' {
+            let rest = &line[i..];
+            if let Some(after) = rest
+                .strip_prefix("\\frac")
+                .or_else(|| rest.strip_prefix("\\dfrac"))
+            {
+                let offset = line.len() - after.len();
+                if let Some((num, next1)) = read_brace_group(line, offset) {
+                    if let Some((den, next2)) = read_brace_group(line, next1) {
+                        let clean_num = sanitize_latex_line(num);
+                        let clean_den = sanitize_latex_line(den);
+                        out.push('(');
+                        out.push_str(clean_num.trim());
+                        out.push_str(" / ");
+                        out.push_str(clean_den.trim());
+                        out.push(')');
+                        i = next2;
+                        continue;
+                    }
+                }
+            }
+            if let Some(after) = ["\\text", "\\mathrm", "\\mathbf", "\\mathit"]
+                .iter()
+                .find_map(|w| rest.strip_prefix(w))
+            {
+                let offset = line.len() - after.len();
+                if let Some((inner, next)) = read_brace_group(line, offset) {
+                    out.push_str(&sanitize_latex_line(inner));
+                    i = next;
+                    continue;
+                }
+            }
+            if let Some(after) = rest.strip_prefix("\\sqrt") {
+                let offset = line.len() - after.len();
+                if let Some((inner, next)) = read_brace_group(line, offset) {
+                    out.push_str("sqrt(");
+                    out.push_str(&sanitize_latex_line(inner));
+                    out.push(')');
+                    i = next;
+                    continue;
+                }
+            }
+            let replacements = [
+                ("\\rightarrow", "->"),
+                ("\\leftarrow", "<-"),
+                ("\\times", " × "),
+                ("\\cdot", " · "),
+                ("\\approx", " ~ "),
+                ("\\infty", "∞"),
+                ("\\neq", " != "),
+                ("\\geq", " >= "),
+                ("\\leq", " <= "),
+                ("\\to", "->"),
+                ("\\ge", " >= "),
+                ("\\le", " <= "),
+                ("\\ne", " != "),
+                ("\\log", "log"),
+                ("\\max", "max"),
+                ("\\min", "min"),
+                ("\\gcd", "gcd"),
+                ("\\lcm", "lcm"),
+                ("\\bmod", " mod "),
+                ("\\left", ""),
+                ("\\right", ""),
+                ("\\{", "{"),
+                ("\\}", "}"),
+            ];
+            let mut matched = false;
+            for (cmd, rep) in replacements {
+                if rest.starts_with(cmd) {
+                    out.push_str(rep);
+                    i += cmd.len();
+                    matched = true;
+                    break;
+                }
+            }
+            if matched {
+                continue;
+            }
+        }
+        if bytes[i] == b'^' {
+            if let Some((exp, next)) = read_brace_group(line, i + 1) {
+                out.push('^');
+                out.push_str(&sanitize_latex_line(exp));
+                i = next;
+                continue;
+            }
+        }
+        let ch = line[i..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    while out.contains("  ") {
+        out = out.replace("  ", " ");
+    }
+    out
+}
+
+fn wrap_code_line(raw: &str, max_cols: usize) -> Vec<String> {
+    let expanded = raw.trim_end_matches('\r').replace('\t', "  ");
+    if expanded.chars().count() <= max_cols || max_cols < 24 {
+        return vec![expanded];
+    }
+
+    let indent = expanded
+        .bytes()
+        .take_while(|&b| b == b' ')
+        .count()
+        .min(max_cols / 3);
+    let cont_prefix = " ".repeat((indent + 2).min(max_cols / 2));
+
+    let mut chunks = Vec::new();
+    let mut current = expanded;
+    let mut first = true;
+
+    loop {
+        let char_len = current.chars().count();
+        if char_len <= max_cols {
+            chunks.push(current);
+            break;
+        }
+        let min_break = if first {
+            indent + 8
+        } else {
+            cont_prefix.len() + 8
+        };
+        let limit_byte = current
+            .char_indices()
+            .nth(max_cols)
+            .map_or(current.len(), |(idx, _)| idx);
+        let min_byte = current
+            .char_indices()
+            .nth(min_break.min(max_cols.saturating_sub(4)))
+            .map_or(0, |(idx, _)| idx);
+
+        let mut split_at = None;
+        for (idx, ch) in current[..limit_byte].char_indices().rev() {
+            if idx < min_byte {
+                break;
+            }
+            if ch == ' ' {
+                split_at = Some(idx);
+                break;
+            }
+            if matches!(ch, ',' | ';' | '(') && idx + 1 < limit_byte {
+                split_at = Some(idx + 1);
+                break;
+            }
+        }
+        let split_byte = split_at.unwrap_or(limit_byte);
+        let (head, tail) = current.split_at(split_byte);
+        chunks.push(head.trim_end().to_string());
+        let rest = tail.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        current = format!("{cont_prefix}{rest}");
+        first = false;
+    }
+
+    chunks
+}
+
 fn shape_markdown_into(
     buffer: &mut Buffer,
     font: &mut FontSystem,
     sans: Family<'static>,
     line_kinds: &mut Vec<LineKind>,
     text: &str,
+    code_cols: usize,
 ) {
     let scroll = buffer.scroll();
     line_kinds.clear();
@@ -2423,9 +2624,18 @@ fn shape_markdown_into(
                 continue;
             }
             code_line_no += 1;
-            line_kinds.push(LineKind::Code);
-            spans.push((format!("{code_line_no:>2}  "), line_num_attr.clone()));
-            push_code_line_spans(line, has_newline, &mut spans);
+            let wrapped = wrap_code_line(line, code_cols);
+            let last_idx = wrapped.len().saturating_sub(1);
+            for (idx, chunk) in wrapped.into_iter().enumerate() {
+                line_kinds.push(LineKind::Code);
+                if idx == 0 {
+                    spans.push((format!("{code_line_no:>2}  "), line_num_attr.clone()));
+                } else {
+                    spans.push(("    ".to_string(), line_num_attr.clone()));
+                }
+                let chunk_newline = has_newline || idx < last_idx;
+                push_code_line_spans(&chunk, chunk_newline, &mut spans);
+            }
             continue;
         }
 
@@ -2449,7 +2659,7 @@ fn shape_markdown_into(
 
         if let Some(heading) = strip_heading_prefix(line) {
             line_kinds.push(LineKind::Heading);
-            let mut text_line = heading.to_string();
+            let mut text_line = sanitize_latex_line(heading);
             if has_newline {
                 text_line.push('\n');
             }
@@ -2460,8 +2670,9 @@ fn shape_markdown_into(
         if let Some(bullet_body) = strip_bullet_prefix(line) {
             line_kinds.push(LineKind::Bullet);
             spans.push(("   ".to_string(), body_attr.clone()));
+            let clean = sanitize_latex_line(bullet_body);
             push_inline_spans(
-                bullet_body,
+                &clean,
                 has_newline,
                 &body_attr,
                 &bold_attr,
@@ -2472,14 +2683,20 @@ fn shape_markdown_into(
         }
 
         line_kinds.push(LineKind::Prose);
+        let clean = sanitize_latex_line(line);
         push_inline_spans(
-            line,
+            &clean,
             has_newline,
             &body_attr,
             &bold_attr,
             &inline_code_attr,
             &mut spans,
         );
+    }
+
+    // Bottom breathing room so scrolled code at EOF never clips half-way behind the divider.
+    if !spans.is_empty() {
+        spans.push(("\n ".to_string(), body_attr.clone()));
     }
 
     let borrowed: Vec<(&str, Attrs<'_>)> = spans
@@ -2541,7 +2758,7 @@ mod tests {
     const DOCK_Y: i32 = 396;
     const THUMB_Y: i32 = 403;
     use crate::config::Hotkeys;
-    use crate::settings_ui::hit_test;
+    use crate::settings_ui::{hit_test, FLOAT_BAR_COMPACT_W, FLOAT_BAR_W};
     use crate::{encode_shot, Inference, InferenceEvent};
     use image::Rgba;
     use std::{
@@ -2801,7 +3018,7 @@ mod tests {
             false,
             800,
         );
-        assert_eq!(idle_layout.canvas_w, FLOAT_BAR_W as u32);
+        assert_eq!(idle_layout.canvas_w, FLOAT_BAR_COMPACT_W as u32);
         assert_eq!(idle_layout.canvas_h, FLOAT_BAR_H as u32);
         assert_eq!(idle_layout.bar_y, 0);
         assert!(idle_layout.tray.is_none());
@@ -2843,7 +3060,7 @@ mod tests {
                 Some("Started over · Cleared"),
             )
             .expect("floating bar with toast img");
-        assert_eq!(idle_img.width(), FLOAT_BAR_W as u32 * 2);
+        assert_eq!(idle_img.width(), FLOAT_BAR_COMPACT_W as u32 * 2);
         assert_eq!(idle_img.height(), toast_layout.canvas_h * 2);
 
         let shot_layout = float_renderer.measure_floating_layout(
@@ -2863,6 +3080,23 @@ mod tests {
             (FLOAT_SHOTS_ROW_H + FLOAT_BAR_H) as u32
         );
         assert!(shot_layout.tray.is_none());
+
+        let clean_math = sanitize_latex_line(
+            "$$\\text{count}(x) = \\frac{x}{a} + \\frac{x}{b} - \\frac{x}{\\text{lcm}(a, b)}$$ for $2 \\times 10^{9}$ and $x \\ge n$",
+        );
+        assert!(!clean_math.contains('$'));
+        assert!(!clean_math.contains('\\'));
+        assert!(clean_math.contains("(x / a)"));
+        assert!(clean_math.contains("× 10^9"));
+        assert!(clean_math.contains(">="));
+
+        let wrapped = wrap_code_line(
+            "  long long count(long long x, long long a, long long b, long long c, long long d) {",
+            46,
+        );
+        assert!(wrapped.len() >= 2);
+        assert!(wrapped.iter().all(|chunk| chunk.chars().count() <= 46));
+        assert!(wrapped[1].starts_with("    "));
 
         let short_layout = float_renderer.measure_floating_layout(
             "```python\ndef f(x):\n    return x\n```\n",
@@ -2937,6 +3171,7 @@ mod tests {
                 (bar_rect.x + 40) as f32,
                 20.0,
                 1,
+                false,
             ),
             Some(PanelHit::PreviewShot(0))
         );
@@ -2951,6 +3186,7 @@ mod tests {
                 (bar_rect.x + 40) as f32,
                 (long_layout.bar_y + 18) as f32,
                 1,
+                false,
             ),
             Some(PanelHit::CaptureShot)
         );

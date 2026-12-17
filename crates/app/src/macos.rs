@@ -11,8 +11,8 @@ use lens_core::{
     AppendShot, Config, CursorCueRenderer, Error, FloatingLayout, FooterStatus, HudActivity,
     Inference, InferenceEvent, NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer,
     PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring,
-    UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W, WATER_FADE, WATER_MORPH,
-    WATER_TRAIL,
+    UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE,
+    WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
     copy_text, cursor_location, cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action,
@@ -93,6 +93,15 @@ struct Session {
 type Desktop = Arc<MainThreadBound<RefCell<Session>>>;
 
 impl Session {
+    fn has_answer(&self) -> bool {
+        !self.answer.is_empty() || (self.activity == HudActivity::Error && self.notice.is_some())
+    }
+
+    fn show_solve(&self) -> bool {
+        let processing = self.activity.is_processing();
+        processing || (self.shots.shots().len() > 0 && !self.has_answer())
+    }
+
     fn invalidate_answer(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         if let Ok(inference) = &self.inference {
@@ -760,8 +769,7 @@ impl Session {
             .map(|s| (s.visible.size.height as f32 - 24.0).clamp(320.0, 1200.0) as u32)
             .unwrap_or(760);
         let shot_count = self.shots.shots().len();
-        let has_answer = !self.answer.is_empty()
-            || (self.activity == HudActivity::Error && self.notice.is_some());
+        let has_answer = self.has_answer();
         let body_text = if !self.answer.is_empty() {
             self.answer.as_str()
         } else {
@@ -951,7 +959,7 @@ impl Session {
                         scale,
                         1.0,
                         f64::from(layout.bar_y),
-                        f64::from(FLOAT_BAR_W),
+                        f64::from(FLOAT_BAR_COMPACT_W),
                     )
                 });
             match shown {
@@ -1115,6 +1123,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             let Some(layout) = state.last_layout else {
                 return;
             };
+            let show_solve = state.show_solve();
             let hit = pos.and_then(|(x, y)| {
                 floating_hit_test(
                     layout.canvas_w,
@@ -1126,6 +1135,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     x,
                     y,
                     state.shots.shots().len(),
+                    show_solve,
                 )
             });
             if hit != state.hover_hit || (hit.is_none() && state.hover.is_some()) {
@@ -1159,6 +1169,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             x,
             y,
             state.shots.shots().len(),
+            state.show_solve(),
         );
         if let Some(hit) = hit {
             state.apply_hit(&session, hit);
