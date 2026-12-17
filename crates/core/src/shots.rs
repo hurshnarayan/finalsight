@@ -45,6 +45,24 @@ impl ShotBuffer {
         self.shots.iter().map(Arc::as_ref)
     }
 
+    pub fn shot(&self, index: usize) -> Option<&[u8]> {
+        self.shots.get(index).map(Arc::as_ref)
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub fn set_capacity(&mut self, max_shots: u8) -> Result<()> {
+        validate_capacity(max_shots)?;
+        let cap = usize::from(max_shots);
+        self.capacity = cap;
+        while self.shots.len() > cap {
+            self.shots.pop_front();
+        }
+        Ok(())
+    }
+
     pub(crate) fn frames(&self) -> impl Iterator<Item = &Arc<[u8]>> {
         self.shots.iter()
     }
@@ -71,6 +89,18 @@ impl ShotBuffer {
 
     pub fn drop_last(&mut self, now: Instant) -> bool {
         if self.shots.pop_back().is_none() {
+            return false;
+        }
+        self.deadline = if self.shots.is_empty() {
+            None
+        } else {
+            Some(now + DEBOUNCE)
+        };
+        true
+    }
+
+    pub fn remove_at(&mut self, index: usize, now: Instant) -> bool {
+        if self.shots.remove(index).is_none() {
             return false;
         }
         self.deadline = if self.shots.is_empty() {
@@ -177,9 +207,14 @@ mod tests {
         let request = shots.force_send().expect("force send");
         assert!(shots.take_due(start + DEBOUNCE).is_none());
 
+        assert!(shots.remove_at(0, start));
+        assert_eq!(shots.shot(0), Some([2].as_slice()));
+        assert!(!shots.remove_at(5, start));
+        shots.append(vec![1], start);
+
         let edit = start + DEBOUNCE;
         assert!(shots.drop_last(edit));
-        assert_eq!(shots.shots().next(), Some([1].as_slice()));
+        assert_eq!(shots.shots().next(), Some([2].as_slice()));
         assert_eq!(shots.deadline(), Some(edit + DEBOUNCE));
         assert!(shots.drop_last(edit));
         assert!(!shots.is_dirty());

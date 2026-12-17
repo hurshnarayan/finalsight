@@ -5,11 +5,15 @@ mod hotkeys;
 #[cfg(target_os = "macos")]
 mod panel;
 #[cfg(target_os = "macos")]
+mod screen;
+#[cfg(target_os = "macos")]
 mod timer;
 
 #[cfg(target_os = "macos")]
-pub use hotkeys::{run_hotkeys, Action};
+pub use hotkeys::{request_quit, run_hotkeys, set_preview_keys, Action};
 #[cfg(target_os = "macos")]
-pub use panel::{copy_text, MacOverlay};
+pub use panel::{copy_text, FloatingHudWindow, MacOverlay};
 #[cfg(target_os = "macos")]
-pub use timer::DebounceTimer;
+pub use screen::{cursor_location, cursor_screen, NotchMetrics, ScreenMetrics};
+#[cfg(target_os = "macos")]
+pub use timer::{DebounceTimer, FrameTicker};

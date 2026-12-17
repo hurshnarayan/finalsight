@@ -14,26 +14,49 @@ pub enum Action {
     Capture,
     Send,
     DropLast,
+    Preview,
     NewSession,
     Hide,
     ToggleClickThrough,
     Copy,
     Quit,
+    VimLeft,
+    VimDown,
+    VimUp,
+    VimRight,
+    PreviewClose,
+    PreviewDelete,
 }
 
-const ACTIONS: [Action; 8] = [
+const ACTIONS: [Action; 19] = [
     Action::Capture,
     Action::Send,
     Action::DropLast,
+    Action::Preview,
     Action::NewSession,
     Action::Hide,
     Action::ToggleClickThrough,
     Action::Copy,
     Action::Quit,
+    Action::VimLeft,
+    Action::VimDown,
+    Action::VimUp,
+    Action::VimRight,
+    // Temporary Preview navigation keys (indices 13..18): Left, Right, Down, Up, Escape, Backspace
+    Action::VimLeft,
+    Action::VimRight,
+    Action::VimDown,
+    Action::VimUp,
+    Action::PreviewClose,
+    Action::PreviewDelete,
 ];
 const SIGNATURE: u32 = u32::from_be_bytes(*b"lens");
 const NOT_HANDLED: i32 = -9874;
 type Handle = *mut c_void;
+
+thread_local! {
+    static PREVIEW_KEYS: RefCell<Vec<Handle>> = const { RefCell::new(Vec::new()) };
+}
 
 #[repr(C)]
 struct EventType {
@@ -87,11 +110,16 @@ pub fn run_hotkeys<F: FnMut(Action) + 'static>(hotkeys: &Hotkeys, callback: F) -
         &hotkeys.capture,
         &hotkeys.send,
         &hotkeys.drop_last,
+        &hotkeys.preview,
         &hotkeys.new_session,
         &hotkeys.hide,
         &hotkeys.toggle_click_through,
         &hotkeys.copy,
         &hotkeys.quit,
+        &hotkeys.vim_left,
+        &hotkeys.vim_down,
+        &hotkeys.vim_up,
+        &hotkeys.vim_right,
     ];
     let mut registration = Registration {
         keys: Vec::new(),
@@ -150,6 +178,42 @@ pub fn run_hotkeys<F: FnMut(Action) + 'static>(hotkeys: &Hotkeys, callback: F) -
     Ok(())
 }
 
+/// Temporarily claim bare arrow, Escape, and Backspace keys only while QuickLook Preview is open.
+pub fn set_preview_keys(_main: MainThreadMarker, active: bool) {
+    PREVIEW_KEYS.with(|cell| {
+        let mut handles = cell.borrow_mut();
+        for key in handles.drain(..) {
+            // SAFETY: Each handle came from `RegisterEventHotKey` on the main thread.
+            let _ = unsafe { UnregisterEventHotKey(key) };
+        }
+        if !active {
+            return;
+        }
+        // SAFETY: `GetApplicationEventTarget` is valid on the AppKit main thread.
+        let target = unsafe { GetApplicationEventTarget() };
+        const PREVIEW_SPECS: [(u32, u32); 6] = [
+            (123, 13), // Left arrow -> VimLeft
+            (124, 14), // Right arrow -> VimRight
+            (125, 15), // Down arrow -> VimDown
+            (126, 16), // Up arrow -> VimUp
+            (53, 17),  // Escape -> PreviewClose
+            (51, 18),  // Backspace -> PreviewDelete
+        ];
+        for (code, id_num) in PREVIEW_SPECS {
+            let id = HotKeyId {
+                signature: SIGNATURE,
+                id: id_num,
+            };
+            let mut key = ptr::null_mut();
+            // SAFETY: Registers a temporary unmodified key while Preview covers the screen.
+            let status = unsafe { RegisterEventHotKey(code, 0, id, target, 1, &mut key) };
+            if status == 0 && !key.is_null() {
+                handles.push(key);
+            }
+        }
+    });
+}
+
 struct Registration<F> {
     keys: Vec<Handle>,
     handler: Handle,
@@ -158,6 +222,12 @@ struct Registration<F> {
 
 impl<F> Drop for Registration<F> {
     fn drop(&mut self) {
+        PREVIEW_KEYS.with(|cell| {
+            for key in cell.borrow_mut().drain(..) {
+                // SAFETY: Main thread cleanup of temporary Preview hotkeys.
+                let _ = unsafe { UnregisterEventHotKey(key) };
+            }
+        });
         for key in self.keys.drain(..) {
             // SAFETY: Each handle came from a successful registration and is released once on the main thread.
             let status = unsafe { UnregisterEventHotKey(key) };
@@ -175,6 +245,24 @@ impl<F> Drop for Registration<F> {
                 }
             }
         }
+    }
+}
+
+pub fn request_quit(main: MainThreadMarker) {
+    let app = NSApplication::sharedApplication(main);
+    app.stop(None);
+    if let Some(wakeup) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
+        NSEventType::ApplicationDefined,
+        NSPoint::ZERO,
+        NSEventModifierFlags::empty(),
+        0.0,
+        0,
+        None,
+        0,
+        0,
+        0,
+    ) {
+        app.postEvent_atStart(&wakeup, true);
     }
 }
 
@@ -209,21 +297,7 @@ unsafe extern "C" fn on_hotkey<F: FnMut(Action)>(_: Handle, event: Handle, data:
         return NOT_HANDLED;
     };
     if catch_unwind(AssertUnwindSafe(|| callback(action))).is_err() || action == Action::Quit {
-        let app = NSApplication::sharedApplication(main);
-        app.stop(None);
-        if let Some(wakeup) = NSEvent::otherEventWithType_location_modifierFlags_timestamp_windowNumber_context_subtype_data1_data2(
-            NSEventType::ApplicationDefined,
-            NSPoint::ZERO,
-            NSEventModifierFlags::empty(),
-            0.0,
-            0,
-            None,
-            0,
-            0,
-            0,
-        ) {
-            app.postEvent_atStart(&wakeup, true);
-        }
+        request_quit(main);
     }
     0
 }
@@ -286,7 +360,23 @@ mod tests {
             (124, 0x0900)
         );
         assert_eq!(parse_hotkey("Shift+Option+X").expect("hide"), (7, 0x0A00));
+        assert_eq!(parse_hotkey("Ctrl+Alt+H").expect("vim left"), (4, 0x1800));
         assert!(parse_hotkey("Space").is_err());
         assert!(parse_hotkey("Ctrl+Unknown").is_err());
+
+        // Verify Carbon allows registering/unregistering bare arrow key temporarily on macOS.
+        // SAFETY: Test runs on macOS test host and releases the handle immediately.
+        unsafe {
+            let target = GetApplicationEventTarget();
+            let id = HotKeyId {
+                signature: SIGNATURE,
+                id: 99,
+            };
+            let mut key = ptr::null_mut();
+            let status = RegisterEventHotKey(123, 0, id, target, 1, &mut key);
+            if status == 0 && !key.is_null() {
+                assert_eq!(UnregisterEventHotKey(key), 0);
+            }
+        }
     }
 }

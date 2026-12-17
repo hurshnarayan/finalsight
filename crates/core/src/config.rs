@@ -166,17 +166,22 @@ impl Default for Config {
     }
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Hotkeys {
     pub capture: String,
     pub send: String,
     pub drop_last: String,
+    pub preview: String,
     pub new_session: String,
     pub hide: String,
     pub toggle_click_through: String,
     pub copy: String,
     pub quit: String,
+    pub vim_left: String,
+    pub vim_down: String,
+    pub vim_up: String,
+    pub vim_right: String,
 }
 
 impl Default for Hotkeys {
@@ -185,11 +190,16 @@ impl Default for Hotkeys {
             capture: "Ctrl+Shift+Space".into(),
             send: "Ctrl+Shift+Enter".into(),
             drop_last: "Ctrl+Shift+Backspace".into(),
+            preview: "Ctrl+Shift+P".into(),
             new_session: "Ctrl+Shift+N".into(),
             hide: "Shift+Option+X".into(),
             toggle_click_through: "Ctrl+Shift+C".into(),
             copy: "Ctrl+Shift+A".into(),
             quit: "Ctrl+Shift+Q".into(),
+            vim_left: "Ctrl+Alt+H".into(),
+            vim_down: "Ctrl+Alt+J".into(),
+            vim_up: "Ctrl+Alt+K".into(),
+            vim_right: "Ctrl+Alt+L".into(),
         }
     }
 }

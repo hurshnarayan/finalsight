@@ -16,11 +16,16 @@
         "capture": { "type": "string", "default": "Ctrl+Shift+Space" },
         "send": { "type": "string", "default": "Ctrl+Shift+Enter" },
         "dropLast": { "type": "string", "default": "Ctrl+Shift+Backspace" },
+        "preview": { "type": "string", "default": "Ctrl+Shift+P" },
         "newSession": { "type": "string", "default": "Ctrl+Shift+N" },
         "hide": { "type": "string", "default": "Shift+Option+X" },
         "toggleClickThrough": { "type": "string", "default": "Ctrl+Shift+C" },
         "copy": { "type": "string", "default": "Ctrl+Shift+A" },
-        "quit": { "type": "string", "default": "Ctrl+Shift+Q" }
+        "quit": { "type": "string", "default": "Ctrl+Shift+Q" },
+        "vimLeft": { "type": "string", "default": "Ctrl+Alt+H" },
+        "vimDown": { "type": "string", "default": "Ctrl+Alt+J" },
+        "vimUp": { "type": "string", "default": "Ctrl+Alt+K" },
+        "vimRight": { "type": "string", "default": "Ctrl+Alt+L" }
       }
     },
     "mock": { "type": "boolean", "default": false },

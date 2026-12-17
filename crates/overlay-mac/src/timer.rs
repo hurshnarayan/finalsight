@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Instant;
 
 use block2::RcBlock;
@@ -39,5 +41,51 @@ impl DebounceTimer {
 impl Drop for DebounceTimer {
     fn drop(&mut self) {
         self.cancel();
+    }
+}
+
+/// Repeating main-thread UI frame ticker that runs only while animations or cursor tracking are active.
+pub struct FrameTicker {
+    active: Option<Retained<NSTimer>>,
+    _main: MainThreadMarker,
+}
+
+impl FrameTicker {
+    pub fn new(main: MainThreadMarker) -> Self {
+        Self {
+            active: None,
+            _main: main,
+        }
+    }
+
+    pub fn is_running(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub fn start(&mut self, fps: u32, tick: impl Fn() + 'static) {
+        if self.active.is_some() {
+            return;
+        }
+        let hz = f64::from(fps.clamp(60, 120));
+        let callback_fn: Rc<RefCell<Box<dyn Fn()>>> = Rc::new(RefCell::new(Box::new(tick)));
+        let callback = RcBlock::new(move |_| {
+            (callback_fn.borrow())();
+        });
+        // SAFETY: Repeating AppKit timer stays on the main thread and is invalidated on stop/drop.
+        self.active = Some(unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / hz, true, &callback)
+        });
+    }
+
+    pub fn stop(&mut self) {
+        if let Some(timer) = self.active.take() {
+            timer.invalidate();
+        }
+    }
+}
+
+impl Drop for FrameTicker {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
