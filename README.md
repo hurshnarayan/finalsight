@@ -1,4 +1,4 @@
-# lens
+# finalsight
 
 Run the capability check once M1 lands.
 
