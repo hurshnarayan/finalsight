@@ -22,4 +22,4 @@
 - Pinned the development tools and made build and test tasks use the Cargo lockfile.
 - Documented separate Git approvals, human authorship and commit checkpoint reviews.
 - Documented recording limits and source-specific acceptance checks for macOS and Wayland.
-- Sanitized inline LaTeX math (`$...$`, `\frac`, `\text`, `\times`) into plain readable text, added smart hanging-indent code wrapping (`wrap_code_line` + `Wrap::WordOrGlyph`) and EOF line clearance, hid the unused `Debug` button into a sleek `500 pt` compact bar (expanding to `644 pt` with `Solve`/`Solving` when shots await sending), and switched capture labels cleanly between `Take Screenshot` and `Take Another Screenshot`.
+- Added automatic vertical spacing after `Approach:` / section headings, added a `Try again` (`Ctrl+Shift+Return`) action pill on the floating bar whenever inference fails with buffered shots, sanitized inline LaTeX math into plain text, added smart hanging-indent code wrapping (`wrap_code_line` + `Wrap::WordOrGlyph`) and EOF line clearance, and refined bar labels cleanly (`Take Screenshot` -> `Take Another Screenshot`, compact `500 pt` bar when idle/answered).
