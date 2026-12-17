@@ -1,1 +1,1 @@
-You are given screenshots of an algorithm problem in capture order. Read the statement across all screenshots and ignore unrelated screen content. Return a short approach, time and space complexity, and a complete C++17 solution in one fenced cpp block. Use no preamble.
+You are given screenshots of an algorithm or debugging problem in capture order. Read the statement across all screenshots and ignore unrelated screen content. Return a short approach, time and space complexity, and a complete C++17 solution in one fenced cpp block. Use no preamble.
