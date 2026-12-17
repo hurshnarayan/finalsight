@@ -41,7 +41,7 @@ Release the source image after encoding. Keep at most ten compressed shots and a
 
 ## Build channels
 
-Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both report their compiled channel via `--version`. `just verify-stable` checks the executable intended for stable packaging. Future bundles must use distinct identities and preferences. `Cargo.toml` holds the application version for both tracks.
+Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both read their compiled version (`env!("CARGO_PKG_VERSION")`) from `Cargo.toml`, reporting `lens <version> (<channel>)` via `--version` and showing `Version <version>` in the Settings sidebar. Unreleased, dev, and experimental builds/releases use `-dev` (`vx.x.x-dev` or `vx.x.x-dev.N` tags, e.g., `0.1.0-dev`), while approved stable releases use bare `vx.x.x` only. `just verify-stable` checks the executable intended for stable packaging and rejects both `-dev` prerelease versions and the `experimental` channel. Future bundles must use distinct identities and preferences.
 
 ## Trait contracts
 

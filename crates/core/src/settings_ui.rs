@@ -422,7 +422,7 @@ pub fn draw_settings_view_in(
     );
     tp.draw(
         frame,
-        "Version 0.1.0",
+        concat!("Version ", env!("CARGO_PKG_VERSION")),
         10.5,
         Weight::MEDIUM,
         Rect {

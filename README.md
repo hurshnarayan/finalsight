@@ -47,4 +47,4 @@ The macOS panel sets `NSWindow.sharingType = .none`. Apple describes this value 
 
 Wayland full-output recordings include the visible overlay. GNOME lacks layer-shell. On GNOME the planned fallback is an unmanaged floating window where the compositor permits it. Placement above fullscreen and focus behavior require verification in that session.
 
-See [AGENTS.md](AGENTS.md) for development rules, [ARCHITECTURE.md](ARCHITECTURE.md) for platform decisions, and [RELEASE_POLICY.md](RELEASE_POLICY.md) for release checks. This workspace has no license file or public release yet.
+See [AGENTS.md](AGENTS.md) for development rules, [ARCHITECTURE.md](ARCHITECTURE.md) for platform decisions, and [RELEASE_POLICY.md](RELEASE_POLICY.md) for release checks. This workspace has no license file or stable release yet: unreleased and experimental dev builds use `vx.x.x-dev` (or `vx.x.x-dev.N`), while verified stable releases use `vx.x.x` only.

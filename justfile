@@ -16,20 +16,28 @@ test:
 # Build the stripped release binary.
 build:
     cargo build --locked --release --workspace --no-default-features --target-dir target
-    just verify-stable
+    @lens_identity=$(target/release/lens --version) && case "$lens_identity" in \
+        'lens '*-dev*' (stable)') echo "Built dev release candidate: $lens_identity (run 'just verify-stable' after removing '-dev' for stable release)" ;; \
+        *) just verify-stable target/release/lens ;; \
+    esac
 
 build-experimental:
     cargo build --locked --release --workspace --no-default-features --features lens/experimental --target-dir target/experimental
 
-# Inspect the compiled channel of a locally built executable.
+# Inspect the compiled channel and version of a locally built executable for stable release.
 [positional-arguments]
 verify-stable artifact="target/release/lens":
     @lens_identity=$("$1" --version) && case "$lens_identity" in \
+        'lens '*-dev*) echo "Stable verification rejected dev version: $lens_identity" >&2; exit 1 ;; \
         'lens '*" (stable)") echo "Verified $lens_identity" ;; \
         *) echo "Stable verification rejected $lens_identity" >&2; exit 1 ;; \
     esac
 
 smoke: build build-experimental
+    @lens_identity=$(target/release/lens --version) && case "$lens_identity" in \
+        'lens '*-dev*' (stable)') if just verify-stable target/release/lens; then echo 'Stable verification accepted a -dev build' >&2; exit 1; fi ;; \
+        *) just verify-stable target/release/lens ;; \
+    esac
     @lens_identity=$(target/experimental/release/lens --version) && case "$lens_identity" in \
         'lens '*" (experimental)") echo "Verified $lens_identity" ;; \
         *) echo "Expected experimental build, got $lens_identity" >&2; exit 1 ;; \

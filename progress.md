@@ -1,11 +1,11 @@
 # lens progress
 
-Updated 2026-12-17.
+Updated 2026-12-18.
 
 ## Current state
 
 - **Objective.** Complete scrollable macOS rendering and prepare experimental Wayland. X11 stays compile-only.
-- **Branch and version.** `feature/overlay-rendering` is at `ea4afca`. The Cargo workspace version is `0.1.0`, unreleased.
+- **Branch and version.** `feature/overlay-rendering` tracks `origin/feature/overlay-rendering` (`https://github.com/hurshnarayan/finalsight.git`). The Cargo workspace version is `0.1.0-dev`, unreleased (dev/experimental builds use `vx.x.x-dev` / `vx.x.x-dev.N`; verified stable releases use `vx.x.x` only).
 - **Complete.** M0 scaffolding, config schema, locked task recipes, canonical agent rules, build-channel smoke test, release policy, and benchmark and failure record formats. The service policy permits local or hosted solutions according to product fit and documented data handling. No service was added.
 - **Git workflow.** [AGENTS.md](AGENTS.md#git-authorization-and-authorship) requires separate authorization for each Git mutation and preserves human authorship and existing Git identity settings. Claude, Gemini and Qwen point to the same rules.
 - **M1.** The shared contracts, JSON config and hotkey defaults are implemented. First run creates `config.json` beside the binary. `lens --check` prints `no backend` and adds mock status when configured. Backend crates are still stubs.
@@ -40,4 +40,4 @@ Updated 2026-12-17.
 - [Failure records](docs/development/failures.md) track macOS 13 capture and the file-backed Wayland Screenshot portal. The GNOME fullscreen fallback still needs real compositor verification.
 - The macOS panel sets `NSWindow.sharingType = .none`. OBS acceptance records visibility per source because Apple documents that value as legacy. Wayland full-output recordings are expected to include the visible overlay. The Windows API is documented for reference.
 - [Benchmarks](benchmarks/README.md), [release policy](RELEASE_POLICY.md) and [agent rules](AGENTS.md) define the evidence and approvals each future milestone needs. [M0 history](docs/development/m0-scaffold.md) records the earlier setup.
-- **Release assessment.** No release recommended. Keep `0.1.0` as the intended first stable version pending desktop acceptance, comparable performance measurements, security and dependency review, packaging, signing, installation and rollback checks.
+- **Release assessment.** No stable release recommended yet. Keep `0.1.0-dev` (`v0.1.0-dev` / `v0.1.0-dev.N`) for unreleased dev builds and `0.1.0` (`v0.1.0` only) as the intended first stable version pending desktop acceptance, comparable performance measurements, security and dependency review, packaging, signing, installation and rollback checks.
