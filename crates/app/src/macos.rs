@@ -8,26 +8,37 @@ use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
     encode_shot, floating_bar_shows_solve, floating_hit_test, last_code_block, preview_hit_test,
-    settings_window_hit_test, AppendShot, Config, CursorCueRenderer, Error, FloatingLayout,
-    FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay, PanelHit,
-    PanelRenderFrame, PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane,
-    ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP,
-    FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
+    settings_window_hit_test, AppendShot, Config, CursorCueRenderer, CursorCueStyle, Error,
+    FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay,
+    PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result,
+    SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
-    copy_text, cursor_location, cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action,
-    FloatingHudWindow, FrameTicker, MacOverlay,
+    copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor, cursor_screen,
+    request_quit, run_hotkeys, set_preview_keys, Action, FloatingHudWindow, FrameTicker,
+    MacOverlay,
 };
 use objc2::MainThreadMarker;
 
-const CURSOR_OFFSET_X: f64 = 18.0;
-const CURSOR_OFFSET_Y: f64 = -14.0;
-const CURSOR_DONE_HOLD: Duration = Duration::from_secs(4);
+const CURSOR_ERROR_HOLD: Duration = Duration::from_secs(4);
 const TOAST_TTL: Duration = Duration::from_millis(1400);
 const BULGE_TTL: Duration = Duration::from_millis(2400);
 const ATTENTION_TTL: Duration = Duration::from_millis(2600);
 const SAVED_FLASH_TTL: Duration = Duration::from_millis(1400);
 const STREAM_PAINT_INTERVAL: Duration = Duration::from_millis(90);
+
+#[derive(Clone, PartialEq, Eq)]
+struct CursorRenderKey {
+    is_processing: bool,
+    wave_q: i32,
+    emerge_q: i32,
+    expand_q: i32,
+    tint_q: i32,
+    alpha_q: i32,
+    scale_bits: u32,
+    label: Option<String>,
+}
 
 struct Session {
     overlay: MacOverlay,
@@ -83,8 +94,14 @@ struct Session {
     cursor_x: Spring,
     cursor_y: Spring,
     cursor_alpha: Spring,
+    cursor_emerge: Spring,
+    cursor_error_expand: Spring,
+    cursor_error_tint: Spring,
     cursor_primed: bool,
-    cursor_hold_until: Option<Instant>,
+    cursor_error_until: Option<Instant>,
+    cursor_scale_cache: (f64, Instant),
+    cursor_last_render: Option<CursorRenderKey>,
+    cursor_last_h: f64,
     phase: f32,
     last_tick: Instant,
     last_shimmer: Instant,
@@ -116,6 +133,7 @@ impl Session {
         self.finished = None;
         self.stream_dirty = false;
         self.cached_content_layout = None;
+        self.cursor_error_until = None;
         self.renderer.retain_thumbnails(&self.shots);
         self.renderer.reset_scroll();
     }
@@ -123,6 +141,11 @@ impl Session {
     fn set_status(&mut self, message: impl Into<String>, activity: HudActivity) {
         self.notice = Some(message.into());
         self.activity = activity;
+        if activity == HudActivity::Error {
+            self.cursor_error_until = Some(Instant::now() + CURSOR_ERROR_HOLD);
+        } else {
+            self.cursor_error_until = None;
+        }
         self.panel_dirty = true;
         self.renderer.reset_scroll();
     }
@@ -197,7 +220,7 @@ impl Session {
             PillMode::DoneBulge,
             TOAST_TTL,
         );
-        self.cursor_hold_until = Some(Instant::now() + TOAST_TTL);
+        self.cursor_error_until = None;
         self.panel_dirty = true;
     }
 
@@ -216,7 +239,6 @@ impl Session {
                         PillMode::DoneBulge,
                         BULGE_TTL,
                     );
-                    self.cursor_hold_until = Some(Instant::now() + CURSOR_DONE_HOLD);
                     let msg = format!("Code copied\n\n{}", self.answer);
                     self.set_status(msg, HudActivity::Copied);
                 }
@@ -355,8 +377,8 @@ impl Session {
             }
             PanelHit::MenuCursorCue | PanelHit::ToggleCursorCue => {
                 self.cursor_cue_enabled = !self.cursor_cue_enabled;
-                if !self.cursor_cue_enabled {
-                    self.cursor_window.hide();
+                if self.cursor_cue_enabled {
+                    self.cursor_primed = false;
                 }
                 self.menu_open = false;
                 self.panel_dirty = true;
@@ -413,26 +435,42 @@ impl Session {
         }
     }
 
-    fn cursor_cue_label(&self) -> Option<String> {
-        let count = self.shots.shots().len();
-        match self.activity {
-            HudActivity::Capturing => Some(if count > 0 {
-                format!("{count}/{}", self.shots.capacity())
-            } else {
-                "capture".into()
-            }),
-            HudActivity::Waiting => Some(format!("{count} queued")),
-            HudActivity::Inferring => Some("inferring".into()),
-            HudActivity::Done => Some(match self.finished {
-                Some((elapsed, _)) => format!("done {:.1}s", elapsed.as_secs_f64()),
-                None if self.shots.shots().len() == 0 && self.answer.is_empty() => {
-                    "started over".into()
-                }
-                None => "done".into(),
-            }),
-            HudActivity::Copied => Some("copied".into()),
-            HudActivity::Error => Some("error".into()),
-            HudActivity::Idle => None,
+    fn cursor_error_cue(&self) -> Option<String> {
+        let raw = self
+            .notice
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| (!self.answer.trim().is_empty()).then_some(self.answer.as_str()))?;
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("timed out") || lower.contains("timeout") {
+            return Some("timed out".into());
+        }
+        if lower.contains("rate") || lower.contains("429") {
+            return Some("rate limit".into());
+        }
+        if lower.contains("401") || lower.contains("403") || lower.contains("api key") {
+            return Some("auth error".into());
+        }
+        if lower.contains("offline") || lower.contains("connect") || lower.contains("network") {
+            return Some("offline".into());
+        }
+        if lower.contains("clipboard") || lower.contains("copy") {
+            return Some("copy failed".into());
+        }
+        if lower.contains("capture") || lower.contains("screen") {
+            return Some("capture failed".into());
+        }
+        let first_line = raw
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("error")
+            .trim();
+        let trimmed: String = first_line.chars().take(18).collect();
+        if trimmed.is_empty() {
+            Some("error".into())
+        } else {
+            Some(trimmed)
         }
     }
 
@@ -705,7 +743,12 @@ impl Session {
         self.tray_h.jump(0.0);
         self.menu_reveal.jump(0.0);
         self.cursor_alpha.jump(0.0);
+        self.cursor_emerge.jump(0.0);
+        self.cursor_error_expand.jump(0.0);
+        self.cursor_error_tint.jump(0.0);
         self.cursor_primed = false;
+        self.cursor_error_until = None;
+        self.cursor_last_render = None;
         if let Err(error) = self.overlay.hide() {
             eprintln!("lens: {error}");
         }
@@ -724,9 +767,8 @@ impl Session {
             self.panel_dirty = true;
             self.last_tick = now;
             self.cursor_primed = false;
-        }
-        if self.activity.is_processing() {
-            self.cursor_hold_until = None;
+            self.cursor_last_render = None;
+            self.cursor_scale_cache = (cursor_scale_factor(), now);
         }
         self.step_frame(session, now);
     }
@@ -822,26 +864,63 @@ impl Session {
         self.menu_reveal
             .step_to(if self.menu_open { 1.0 } else { 0.0 }, WATER_FADE, dt);
 
-        let show_cursor = self.cursor_cue_enabled
-            && (self.activity.is_processing()
-                || self.cursor_hold_until.is_some_and(|until| now < until));
-        if !show_cursor {
-            self.cursor_hold_until = None;
+        let show_cursor =
+            self.cursor_cue_enabled && self.visible && self.view_mode != ViewMode::Settings;
+        let error_active = self.activity == HudActivity::Error
+            && self.cursor_error_until.is_some_and(|until| now < until);
+        if !error_active && self.cursor_error_until.is_some() {
+            self.cursor_error_until = None;
         }
 
-        let pointer = cursor_location();
-        let target_x = (pointer.x + CURSOR_OFFSET_X) as f32;
-        let target_y = (pointer.y + CURSOR_OFFSET_Y) as f32;
-        if show_cursor && !self.cursor_primed {
-            self.cursor_x.jump(target_x);
-            self.cursor_y.jump(target_y);
-            self.cursor_primed = true;
-        } else if show_cursor {
-            self.cursor_x.step_to(target_x, WATER_TRAIL, dt);
-            self.cursor_y.step_to(target_y, WATER_TRAIL, dt);
+        if now.duration_since(self.cursor_scale_cache.1) >= Duration::from_secs(1) {
+            self.cursor_scale_cache = (cursor_scale_factor(), now);
         }
+        let (dx, dy) = cursor_cue_offset(self.cursor_scale_cache.0);
+        let pointer = cursor_location();
+        let origin_x = pointer.x + 2.0;
+        let origin_y = pointer.y - 2.0;
+        let goal_x = pointer.x + dx;
+        let goal_y = pointer.y + dy;
+
+        if show_cursor && !self.cursor_primed {
+            self.cursor_x.jump(origin_x as f32);
+            self.cursor_y.jump(origin_y as f32);
+            self.cursor_emerge.jump(0.05);
+            self.cursor_alpha.jump(1.0);
+            self.cursor_primed = true;
+        }
+        self.cursor_emerge
+            .step_to(if show_cursor { 1.0 } else { 0.0 }, WATER_MORPH, dt);
         self.cursor_alpha
             .step_to(if show_cursor { 1.0 } else { 0.0 }, WATER_FADE, dt);
+        self.cursor_error_expand.step_to(
+            if show_cursor && error_active {
+                1.0
+            } else {
+                0.0
+            },
+            WATER_MORPH,
+            dt,
+        );
+        self.cursor_error_tint.step_to(
+            if show_cursor && error_active {
+                1.0
+            } else {
+                0.0
+            },
+            WATER_FADE,
+            dt,
+        );
+
+        let e = f64::from(self.cursor_emerge.x.clamp(0.0, 1.0));
+        let target_x = (origin_x + (goal_x - origin_x) * e) as f32;
+        let target_y = (origin_y + (goal_y - origin_y) * e) as f32;
+        if show_cursor || self.cursor_emerge.x > 0.02 {
+            self.cursor_x.step_to(target_x, WATER_TRAIL, dt);
+            self.cursor_y.step_to(target_y, WATER_TRAIL, dt);
+        } else {
+            self.cursor_primed = false;
+        }
 
         self.draw_floating(target_layout, has_answer, queue_pending, now);
         let _ = queue_mode;
@@ -855,7 +934,11 @@ impl Session {
             || show_cursor
             || !self.tray_h.settled()
             || !self.menu_reveal.settled()
-            || self.cursor_alpha.x > 0.01
+            || self.cursor_emerge.x > 0.02
+            || !self.cursor_emerge.settled()
+            || !self.cursor_error_expand.settled()
+            || !self.cursor_error_tint.settled()
+            || self.cursor_alpha.x > 0.02
             || !self.cursor_alpha.settled();
         if still_animating {
             self.ensure_ticker(session);
@@ -975,24 +1058,66 @@ impl Session {
             }
         }
 
-        if self.cursor_cue_enabled && self.cursor_alpha.x > 0.02 {
-            let cue = self.cursor_cue_label();
-            if let Ok(cue_img) = self.cursor_renderer.render_premultiplied(
-                cue.as_deref(),
-                self.activity,
-                self.phase,
-                self.cursor_alpha.x,
-            ) {
-                if let Err(error) = self.cursor_window.show_at_top_left_premultiplied(
-                    f64::from(self.cursor_x.x),
-                    f64::from(self.cursor_y.x),
-                    &cue_img,
-                    scale,
-                ) {
-                    eprintln!("lens: Could not display the cursor cue. {error}");
+        let cursor_visible = self.visible
+            && self.view_mode != ViewMode::Settings
+            && self.cursor_emerge.x > 0.03
+            && self.cursor_alpha.x > 0.02
+            && (self.cursor_cue_enabled || !self.cursor_emerge.settled());
+        if cursor_visible {
+            let expand = self.cursor_error_expand.x.clamp(0.0, 1.0);
+            let tint = self.cursor_error_tint.x.clamp(0.0, 1.0);
+            let emerge = self.cursor_emerge.x.clamp(0.0, 1.0);
+            let opacity = self.cursor_alpha.x.clamp(0.0, 1.0);
+            let cue = (expand > 0.02).then(|| self.cursor_error_cue()).flatten();
+            let wave_q = if self.activity.is_processing() && tint <= 0.01 {
+                ((0.5 - 0.5 * (self.phase * 1.15).cos()) * 64.0).round() as i32
+            } else {
+                0
+            };
+            let key = CursorRenderKey {
+                is_processing: self.activity.is_processing(),
+                wave_q,
+                emerge_q: (emerge * 48.0).round() as i32,
+                expand_q: (expand * 48.0).round() as i32,
+                tint_q: (tint * 32.0).round() as i32,
+                alpha_q: (opacity * 32.0).round() as i32,
+                scale_bits: (scale as f32).to_bits(),
+                label: cue.clone(),
+            };
+            let cx = f64::from(self.cursor_x.x);
+            let cy = f64::from(self.cursor_y.x);
+            if self.cursor_last_render.as_ref() == Some(&key) {
+                self.cursor_window
+                    .move_at_top_left(cx, cy, self.cursor_last_h);
+            } else {
+                let style = CursorCueStyle {
+                    activity: self.activity,
+                    phase: self.phase,
+                    emerge,
+                    error_expand: expand,
+                    error_tint: tint,
+                    opacity,
+                };
+                if let Ok(cue_img) = self
+                    .cursor_renderer
+                    .render_premultiplied_styled(cue.as_deref(), style)
+                {
+                    match self
+                        .cursor_window
+                        .show_at_top_left_premultiplied(cx, cy, &cue_img, scale)
+                    {
+                        Ok(height) => {
+                            self.cursor_last_h = height;
+                            self.cursor_last_render = Some(key);
+                        }
+                        Err(error) => {
+                            eprintln!("lens: Could not display the cursor cue. {error}");
+                        }
+                    }
                 }
             }
         } else {
+            self.cursor_last_render = None;
             self.cursor_window.hide();
         }
     }
@@ -1090,8 +1215,14 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             cursor_x: Spring::at(0.0),
             cursor_y: Spring::at(0.0),
             cursor_alpha: Spring::at(0.0),
+            cursor_emerge: Spring::at(0.0),
+            cursor_error_expand: Spring::at(0.0),
+            cursor_error_tint: Spring::at(0.0),
             cursor_primed: false,
-            cursor_hold_until: None,
+            cursor_error_until: None,
+            cursor_scale_cache: (cursor_scale_factor(), Instant::now()),
+            cursor_last_render: None,
+            cursor_last_h: 26.0,
             phase: 0.0,
             last_tick: Instant::now(),
             last_shimmer: Instant::now(),
@@ -1381,7 +1512,6 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                                 PillMode::Attention,
                                 ATTENTION_TTL,
                             );
-                            state.cursor_hold_until = Some(Instant::now() + CURSOR_DONE_HOLD);
                             (error.to_string(), HudActivity::Error)
                         }
                     };
@@ -1643,8 +1773,6 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                             PillMode::DoneBulge,
                                             BULGE_TTL,
                                         );
-                                        state.cursor_hold_until =
-                                            Some(Instant::now() + CURSOR_DONE_HOLD);
                                     }
                                     InferenceEvent::Failed(error) => {
                                         if !state.answer.is_empty() {
@@ -1665,8 +1793,8 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                             PillMode::Attention,
                                             ATTENTION_TTL,
                                         );
-                                        state.cursor_hold_until =
-                                            Some(Instant::now() + CURSOR_DONE_HOLD);
+                                        state.cursor_error_until =
+                                            Some(Instant::now() + CURSOR_ERROR_HOLD);
                                     }
                                 }
                                 state.notice = None;
@@ -1707,7 +1835,6 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                 PillMode::Attention,
                 ATTENTION_TTL,
             );
-            state.cursor_hold_until = Some(Instant::now() + CURSOR_DONE_HOLD);
             state.set_status(message, HudActivity::Error);
             state.reveal(session);
         }

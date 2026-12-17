@@ -17,8 +17,8 @@ mod traits;
 pub use config::{Config, Hotkeys};
 pub use frame::encode_shot;
 pub use hud::{
-    CursorCueRenderer, HudActivity, NotchGeometry, NotchNotification, NotchQueue, NotchRenderer,
-    PillLayout, PillMode, EXPANDED_HEIGHT,
+    CursorCueRenderer, CursorCueStyle, HudActivity, NotchGeometry, NotchNotification, NotchQueue,
+    NotchRenderer, PillLayout, PillMode, EXPANDED_HEIGHT,
 };
 pub use image::RgbaImage;
 pub use inference::{last_code_block, Inference, InferenceEvent};

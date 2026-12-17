@@ -3,7 +3,9 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{
+    Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight, Wrap,
+};
 use tiny_skia::{
     Color as SkiaColor, GradientStop, LinearGradient, Paint, Path, PathBuilder, Point,
     RadialGradient, SpreadMode, Stroke, Transform,
@@ -639,7 +641,35 @@ impl NotchRenderer {
     }
 }
 
-/// Renders the compact arrowhead + Sizzie-styled translucent pill that follows the cursor.
+const CURSOR_BLUE: [u8; 3] = [10, 132, 255];
+const CURSOR_GREEN: [u8; 3] = [48, 209, 88];
+const CURSOR_RED: [u8; 3] = [255, 69, 58];
+
+/// Visual parameters controlling cursor cue color blending, emerge scale, and error chip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CursorCueStyle {
+    pub activity: HudActivity,
+    pub phase: f32,
+    pub emerge: f32,
+    pub error_expand: f32,
+    pub error_tint: f32,
+    pub opacity: f32,
+}
+
+impl Default for CursorCueStyle {
+    fn default() -> Self {
+        Self {
+            activity: HudActivity::Idle,
+            phase: 0.0,
+            emerge: 1.0,
+            error_expand: 0.0,
+            error_tint: 0.0,
+            opacity: 1.0,
+        }
+    }
+}
+
+/// Renders the compact triangle cursor follower with subtle state wave and inline error chip.
 pub struct CursorCueRenderer {
     font: FontSystem,
     glyphs: SwashCache,
@@ -657,7 +687,8 @@ impl CursorCueRenderer {
         let mut font = FontSystem::new();
         let sans = resolve_sans_family(&font);
         let scale = normalize_scale(scale);
-        let label = Buffer::new(&mut font, Metrics::new(11.5 * scale, 14.0 * scale));
+        let mut label = Buffer::new(&mut font, Metrics::new(10.5 * scale, 13.5 * scale));
+        label.set_wrap(&mut font, Wrap::None);
         Ok(Self {
             font,
             glyphs: SwashCache::new(),
@@ -682,8 +713,20 @@ impl CursorCueRenderer {
         phase: f32,
         opacity: f32,
     ) -> Result<RgbaImage> {
-        self.render_canvas(cue_text, activity, phase, opacity)?
-            .into_image("Invalid cursor cue")
+        let is_err = activity == HudActivity::Error;
+        let style = CursorCueStyle {
+            activity,
+            phase,
+            emerge: 1.0,
+            error_expand: if is_err && cue_text.is_some() {
+                1.0
+            } else {
+                0.0
+            },
+            error_tint: if is_err { 1.0 } else { 0.0 },
+            opacity,
+        };
+        self.render_styled(cue_text, style)
     }
 
     pub fn render_premultiplied(
@@ -693,120 +736,167 @@ impl CursorCueRenderer {
         phase: f32,
         opacity: f32,
     ) -> Result<RgbaImage> {
-        self.render_canvas(cue_text, activity, phase, opacity)?
+        let is_err = activity == HudActivity::Error;
+        let style = CursorCueStyle {
+            activity,
+            phase,
+            emerge: 1.0,
+            error_expand: if is_err && cue_text.is_some() {
+                1.0
+            } else {
+                0.0
+            },
+            error_tint: if is_err { 1.0 } else { 0.0 },
+            opacity,
+        };
+        self.render_premultiplied_styled(cue_text, style)
+    }
+
+    pub fn render_styled(
+        &mut self,
+        cue_text: Option<&str>,
+        style: CursorCueStyle,
+    ) -> Result<RgbaImage> {
+        self.render_canvas(cue_text, style)?
+            .into_image("Invalid cursor cue")
+    }
+
+    pub fn render_premultiplied_styled(
+        &mut self,
+        cue_text: Option<&str>,
+        style: CursorCueStyle,
+    ) -> Result<RgbaImage> {
+        self.render_canvas(cue_text, style)?
             .into_premultiplied_image("Invalid cursor cue")
     }
 
-    fn render_canvas(
-        &mut self,
-        cue_text: Option<&str>,
-        activity: HudActivity,
-        phase: f32,
-        opacity: f32,
-    ) -> Result<Canvas> {
-        let opacity = opacity.clamp(0.0, 1.0);
-        let show_dots = activity.is_processing();
-        let pill_w = match (cue_text, show_dots) {
-            (Some(text), true) => (text.chars().count() as u32 * 7 + 48).clamp(80, 152),
-            (Some(text), false) => (text.chars().count() as u32 * 7 + 28).clamp(58, 138),
-            (None, true) => 40,
-            (None, false) => 24,
+    fn render_canvas(&mut self, cue_text: Option<&str>, style: CursorCueStyle) -> Result<Canvas> {
+        let emerge = style.emerge.clamp(0.0, 1.0);
+        let expand = style.error_expand.clamp(0.0, 1.0);
+        let error_tint = style.error_tint.clamp(0.0, 1.0);
+        let alpha = (style.opacity.clamp(0.0, 1.0) * emerge).clamp(0.0, 1.0);
+
+        let error_label = (expand > 0.02)
+            .then(|| cue_text.unwrap_or("error").trim())
+            .filter(|s| !s.is_empty());
+        let target_pill_w = error_label.map_or(0, |text| {
+            set_scaled_metrics(&mut self.label, &mut self.font, 10.5, 13.5, self.scale);
+            set_scaled_size(&mut self.label, &mut self.font, 160.0, 14.0, self.scale);
+            let attrs = Attrs::new().family(self.sans).weight(Weight::MEDIUM);
+            self.label
+                .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
+            let measured = measure_buffer_width(&self.label, self.scale).ceil() as u32;
+            (measured + 16).clamp(44, 128)
+        });
+        let anim_pill_w = if target_pill_w > 0 {
+            (18.0 + (target_pill_w as f32 - 18.0) * expand).round() as u32
+        } else {
+            0
         };
-        let width = 26 + pill_w;
-        let height = 34_u32;
+
+        let width = if anim_pill_w > 0 {
+            26 + anim_pill_w + 2
+        } else {
+            28
+        };
+        let height = 26_u32;
 
         let mut frame = Canvas::new(width, height, self.scale)
             .ok_or_else(|| Error::new("Could not allocate cursor cue"))?;
-        let accent = activity.accent();
-        let alpha_u8 = (242.0 * opacity).round() as u8;
 
-        if let Some(arrow) = cursor_arrow_path() {
-            let mut glow = Paint::default();
-            glow.set_color_rgba8(accent[0], accent[1], accent[2], (92.0 * opacity) as u8);
-            glow.anti_alias = true;
+        let tri_rgb = if error_tint > 0.01 {
+            lerp_rgb(CURSOR_BLUE, CURSOR_RED, error_tint)
+        } else if style.activity.is_processing() {
+            let wave = 0.5 - 0.5 * (style.phase * 1.15).cos();
+            lerp_rgb(CURSOR_BLUE, CURSOR_GREEN, wave)
+        } else {
+            CURSOR_BLUE
+        };
+
+        let tri_scale = 0.22 + 0.78 * emerge;
+        if let Some(triangle) = cursor_triangle_path(tri_scale) {
+            let mut halo = Paint::default();
+            halo.set_color_rgba8(
+                tri_rgb[0],
+                tri_rgb[1],
+                tri_rgb[2],
+                (44.0 * alpha).round() as u8,
+            );
+            halo.anti_alias = true;
             frame.stroke_path(
-                &arrow,
-                &glow,
+                &triangle,
+                &halo,
                 &Stroke {
-                    width: 4.0,
+                    width: 2.8,
+                    line_join: tiny_skia::LineJoin::Round,
                     ..Stroke::default()
                 },
             );
 
             let mut fill = Paint::default();
-            fill.set_color_rgba8(accent[0], accent[1], accent[2], alpha_u8);
+            fill.set_color_rgba8(
+                tri_rgb[0],
+                tri_rgb[1],
+                tri_rgb[2],
+                (248.0 * alpha).round() as u8,
+            );
             fill.anti_alias = true;
-            frame.fill_path(&arrow, &fill);
+            frame.fill_path(&triangle, &fill);
 
-            let mut seal = Paint::default();
-            seal.set_color_rgba8(6, 8, 12, (210.0 * opacity) as u8);
-            seal.anti_alias = true;
+            let mut rim = Paint::default();
+            rim.set_color_rgba8(8, 12, 18, (96.0 * alpha).round() as u8);
+            rim.anti_alias = true;
             frame.stroke_path(
-                &arrow,
-                &seal,
+                &triangle,
+                &rim,
                 &Stroke {
-                    width: 1.0,
+                    width: 0.75,
+                    line_join: tiny_skia::LineJoin::Round,
                     ..Stroke::default()
                 },
             );
         }
 
-        if cue_text.is_some() || show_dots {
+        if let (Some(text), true) = (error_label, anim_pill_w >= 24) {
+            let pill_alpha = alpha * expand;
             let pill = Rect {
-                x: 20,
-                y: 7,
-                width: pill_w,
-                height: 22,
+                x: 24,
+                y: 4,
+                width: anim_pill_w,
+                height: 18,
             };
             fill_rounded_rect(
                 &mut frame,
                 pill,
-                11.0,
+                9.0,
                 [
                     GLASS_TINT[0],
                     GLASS_TINT[1],
                     GLASS_TINT[2],
-                    (216.0 * opacity) as u8,
+                    (226.0 * pill_alpha).round() as u8,
                 ],
             );
             stroke_rounded_rect(
                 &mut frame,
                 pill,
-                11.0,
-                1.0,
-                [accent[0], accent[1], accent[2], (145.0 * opacity) as u8],
+                9.0,
+                0.9,
+                [
+                    CURSOR_RED[0],
+                    CURSOR_RED[1],
+                    CURSOR_RED[2],
+                    (165.0 * pill_alpha).round() as u8,
+                ],
             );
 
-            let mut cursor_x = pill.x + 8;
-            if show_dots {
-                draw_thinking_dots(
-                    &mut frame,
-                    cursor_x as f32 + 2.0,
-                    18.0,
-                    phase,
-                    activity == HudActivity::Error,
-                    opacity,
-                );
-                cursor_x += 26;
-            } else {
-                draw_icon(
-                    &mut frame,
-                    activity.icon(),
-                    cursor_x as f32 - 1.0,
-                    12.5,
-                    11.0,
-                    [accent[0], accent[1], accent[2], alpha_u8],
-                );
-                cursor_x += 14;
-            }
-
-            if let Some(text) = cue_text {
-                let text_w = (pill.x + pill.width as i32 - cursor_x - 6).max(16) as u32;
+            if anim_pill_w >= 34 {
+                let text_w = (pill.width as i32 - 12).max(12) as u32;
+                set_scaled_metrics(&mut self.label, &mut self.font, 10.5, 13.5, self.scale);
                 set_scaled_size(
                     &mut self.label,
                     &mut self.font,
                     text_w as f32,
-                    16.0,
+                    14.0,
                     self.scale,
                 );
                 let attrs = Attrs::new().family(self.sans).weight(Weight::MEDIUM);
@@ -817,12 +907,17 @@ impl CursorCueRenderer {
                     &self.label,
                     &mut self.font,
                     &mut self.glyphs,
-                    Color::rgba(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], alpha_u8),
+                    Color::rgba(
+                        INK_PRIMARY[0],
+                        INK_PRIMARY[1],
+                        INK_PRIMARY[2],
+                        (245.0 * pill_alpha).round() as u8,
+                    ),
                     Rect {
-                        x: cursor_x,
-                        y: 11,
+                        x: pill.x + 7,
+                        y: 6,
                         width: text_w,
-                        height: 15,
+                        height: 14,
                     },
                 );
             }
@@ -830,6 +925,22 @@ impl CursorCueRenderer {
 
         Ok(frame)
     }
+}
+
+fn lerp_rgb(a: [u8; 3], b: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        (f32::from(a[0]) + (f32::from(b[0]) - f32::from(a[0])) * t).round() as u8,
+        (f32::from(a[1]) + (f32::from(b[1]) - f32::from(a[1])) * t).round() as u8,
+        (f32::from(a[2]) + (f32::from(b[2]) - f32::from(a[2])) * t).round() as u8,
+    ]
+}
+
+fn measure_buffer_width(buffer: &Buffer, scale: f32) -> f32 {
+    buffer
+        .layout_runs()
+        .map(|run| run.line_w / scale.max(1.0))
+        .fold(0.0_f32, f32::max)
 }
 
 /// Shared notch-card shell with optional `12x12` concave top-edge ears, body fill, and edge seal.
@@ -1017,12 +1128,17 @@ fn add_circle(path: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
     path.close();
 }
 
-fn cursor_arrow_path() -> Option<Path> {
+fn cursor_triangle_path(scale: f32) -> Option<Path> {
+    let cx = 12.5_f32;
+    let cy = 13.0_f32;
+    let scale = scale.clamp(0.1, 1.2);
     let mut path = PathBuilder::new();
-    path.move_to(4.0, 4.0);
-    path.line_to(16.5, 9.2);
-    path.line_to(10.8, 11.4);
-    path.line_to(8.8, 17.0);
+    let p0 = (cx + (6.0 - cx) * scale, cy + (4.5 - cy) * scale);
+    let p1 = (cx + (20.8 - cx) * scale, cy + (12.6 - cy) * scale);
+    let p2 = (cx + (7.2 - cx) * scale, cy + (21.5 - cy) * scale);
+    path.move_to(p0.0, p0.1);
+    path.line_to(p1.0, p1.1);
+    path.line_to(p2.0, p2.1);
     path.close();
     path.finish()
 }
@@ -1119,10 +1235,42 @@ mod tests {
         assert_eq!(bulge.width(), 328);
         assert_eq!(bulge.height(), 58);
 
-        let mut cue = CursorCueRenderer::new().expect("cursor renderer");
-        let cue_img = cue
-            .render(Some("done"), HudActivity::Done, 0.4, 1.0)
-            .expect("cursor frame");
-        assert!(cue_img.width() > 50 && cue_img.height() == 34);
+        let mut cue = CursorCueRenderer::with_scale(1.0).expect("cursor renderer");
+        let idle_cue = cue
+            .render_styled(None, CursorCueStyle::default())
+            .expect("idle cursor triangle");
+        assert_eq!(idle_cue.width(), 28);
+        assert_eq!(idle_cue.height(), 26);
+        let center = idle_cue.get_pixel(12, 13).0;
+        assert!(center[3] > 200 && center[2] > center[1] && center[1] > center[0]);
+
+        let proc_a = cue
+            .render_styled(
+                None,
+                CursorCueStyle {
+                    activity: HudActivity::Inferring,
+                    phase: 0.0,
+                    ..CursorCueStyle::default()
+                },
+            )
+            .expect("processing blue trough");
+        let proc_b = cue
+            .render_styled(
+                None,
+                CursorCueStyle {
+                    activity: HudActivity::Inferring,
+                    phase: std::f32::consts::PI / 1.15,
+                    ..CursorCueStyle::default()
+                },
+            )
+            .expect("processing green crest");
+        assert!(proc_b.get_pixel(12, 13).0[1] > proc_a.get_pixel(12, 13).0[1]);
+
+        let err_cue = cue
+            .render(Some("timed out"), HudActivity::Error, 0.4, 1.0)
+            .expect("error cursor badge");
+        assert!(err_cue.width() > 60 && err_cue.height() == 26);
+        let err_px = err_cue.get_pixel(12, 13).0;
+        assert!(err_px[0] > err_px[2] && err_px[3] > 200);
     }
 }

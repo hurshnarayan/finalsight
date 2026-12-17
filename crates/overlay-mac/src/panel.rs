@@ -369,13 +369,31 @@ impl FloatingHudWindow {
         top_left_y: f64,
         content: &RgbaImage,
         scale: f64,
-    ) -> Result<()> {
+    ) -> Result<f64> {
         let size = upload_rgba_to_view_scaled(&self.view, content, scale, true)?;
         let rect = NSRect::new(NSPoint::new(top_left_x, top_left_y - size.height), size);
         self.panel.setAlphaValue(1.0);
-        self.panel.setFrame_display(rect, false);
+        if !self
+            .last_frame
+            .is_some_and(|prev| approx_eq_rect(prev, rect))
+        {
+            self.panel.setFrame_display(rect, false);
+            self.last_frame = Some(rect);
+        }
         self.panel.orderFrontRegardless();
-        Ok(())
+        Ok(size.height)
+    }
+
+    /// Reposition previously uploaded cursor cue without re-uploading pixels when image is unchanged.
+    pub fn move_at_top_left(&mut self, top_left_x: f64, top_left_y: f64, logical_height: f64) {
+        let origin = NSPoint::new(top_left_x, top_left_y - logical_height);
+        if let Some(prev) = self.last_frame {
+            if (prev.origin.x - origin.x).abs() < 0.05 && (prev.origin.y - origin.y).abs() < 0.05 {
+                return;
+            }
+            self.panel.setFrameOrigin(origin);
+            self.last_frame = Some(NSRect::new(origin, prev.size));
+        }
     }
 
     pub fn hide(&mut self) {
