@@ -22,4 +22,4 @@
 - Pinned the development tools and made build and test tasks use the Cargo lockfile.
 - Documented separate Git approvals, human authorship and commit checkpoint reviews.
 - Documented recording limits and source-specific acceptance checks for macOS and Wayland.
-- Coalesced SSE streaming deltas off the main-thread UI loop (`StreamInbox` + `90 ms` repaint throttle during generation) to eliminate macOS cursor beachballs and freezes while keeping the active button on `Solving` until completion; also added a separate borderless monochrome Hex-style Settings window (`820 x 560`), left-aligned single-column tray with structured shimmer loading cues, centered vector keycaps, and instant reset toast feedback.
+- Sanitized inline LaTeX math (`$...$`, `\frac`, `\text`, `\times`) into plain readable text, added smart hanging-indent code wrapping (`wrap_code_line` + `Wrap::WordOrGlyph`) and EOF line clearance, hid the unused `Debug` button into a sleek `500 pt` compact bar (expanding to `644 pt` with `Solve`/`Solving` when shots await sending), and switched capture labels cleanly between `Take Screenshot` and `Take Another Screenshot`.
