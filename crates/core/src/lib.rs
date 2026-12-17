@@ -26,9 +26,12 @@ pub use physics::{
     water_bars, Spring, SpringSpec, WATER_FADE, WATER_MORPH, WATER_SWELL, WATER_TRAIL,
 };
 pub use preview::{preview_hit_test, PreviewHit, PreviewRenderer};
-pub use render::{FooterStatus, PanelRenderFrame, PanelRenderer};
+pub use render::{FloatingLayout, FooterStatus, PanelRenderFrame, PanelRenderer};
 pub use settings_ui::{
-    hit_test, thumbnail_hit, PanelHit, SettingsPane, UiSettingsSnapshot, ViewMode,
+    floating_above_thumb_hit, floating_bar_buttons, floating_bar_rect, floating_hit_test,
+    floating_tray_buttons, hit_test, hit_test_in, thumbnail_hit, thumbnail_hit_in, PanelBox,
+    PanelHit, SettingsPane, UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W,
+    FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W,
 };
 pub use shots::{AppendShot, ShotBuffer};
 pub use traits::{Capture, MonitorId, Overlay, Rect};

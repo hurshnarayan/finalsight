@@ -16,17 +16,18 @@ use crate::hud::{
 };
 use crate::icons::{draw_icon, Icon};
 use crate::settings_ui::{
-    draw_morph_menu, draw_settings_view, hover_in, solver_bottom_buttons, solver_header_buttons,
-    solver_top_pill_tint, water_chip_tint, PanelHit, SettingsPane, TextPainter, UiSettingsSnapshot,
-    ViewMode,
+    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons, floating_bar_rect,
+    floating_tray_buttons, hover_in, solver_bottom_buttons_in, solver_header_buttons_in,
+    solver_top_pill_tint, water_chip_tint, PanelBox, PanelHit, SettingsPane, TextPainter,
+    UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W, FLOAT_SHOTS_ROW_H,
+    FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W,
 };
 use crate::swirl::draw_static_dot_grid;
 use crate::theme::{
-    draw_buffer_glyphs, draw_hairline, draw_vertical_hairline, fill_rounded_rect, normalize_scale,
-    resolve_sans_family, set_scaled_metrics, set_scaled_size, stroke_rounded_rect, Canvas,
-    CARD_BORDER, CARD_HEADER, CARD_SURFACE, FOOTER_BAND_TINT, GLASS_TINT, HEADER_BAND_TINT,
-    INK_CODE, INK_FAINT, INK_PRIMARY, INK_SECONDARY, KEYCAP_SURFACE, THUMB_BG, WATER_CYAN,
-    WATER_MINT,
+    draw_buffer_glyphs, draw_hairline, draw_hex_glass_shell, draw_vertical_hairline,
+    fill_rounded_rect, normalize_scale, resolve_sans_family, set_scaled_metrics, set_scaled_size,
+    stroke_rounded_rect, Canvas, CARD_BORDER, GLASS_TINT, HEX_GLASS_CHIP, HEX_GLASS_DIVIDER,
+    INK_CODE, INK_PRIMARY, INK_SECONDARY, KEYCAP_SURFACE, THUMB_BG, WATER_CYAN, WATER_MINT,
 };
 use crate::{Error, Rect, Result, RgbaImage, ShotBuffer};
 
@@ -35,14 +36,13 @@ const BODY_W: u32 = EXPANDED_WIDTH as u32;
 const BODY_H: u32 = EXPANDED_HEIGHT as u32;
 const CANVAS_W: u32 = BODY_W + (EAR_SIZE as u32) * 2;
 const CANVAS_H: u32 = BODY_H + 2;
+const FLOAT_TRAY_INSET: i32 = 28;
+const FLOAT_TRAY_HEADER_H: i32 = 34;
 const INSET: i32 = 18;
-const CONTENT_X: i32 = BX + INSET;
 const CONTENT_WIDTH: u32 = BODY_W - INSET as u32 * 2;
 const TOP_ROW_Y: i32 = 8;
 const BODY_TOP: i32 = 46;
 const BODY_HEIGHT: u32 = 342;
-const DOCK_Y: i32 = 396;
-const THUMB_Y: i32 = 403;
 const THUMB_WIDTH: u32 = 42;
 const THUMB_HEIGHT: u32 = 28;
 
@@ -55,6 +55,15 @@ pub struct FooterStatus {
     pub finished: Option<(Duration, Option<u64>)>,
     pub click_through: bool,
     pub has_code: bool,
+}
+
+/// Desired canvas and dynamic layout dimensions for top-stacked shots, floating bar, and answer tray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FloatingLayout {
+    pub canvas_w: u32,
+    pub canvas_h: u32,
+    pub bar_y: i32,
+    pub tray: Option<PanelBox>,
 }
 
 /// Frame parameters passed to [`PanelRenderer::render_frame`].
@@ -92,9 +101,13 @@ pub struct PanelRenderer {
     text: String,
     line_kinds: Vec<LineKind>,
     thumbnails: Vec<(Weak<[u8]>, Option<Pixmap>)>,
+    thumb_key_w: u32,
     font_size: f32,
     opacity: u8,
     scale: f32,
+    canvas_w: u32,
+    canvas_h: u32,
+    left_half: bool,
 }
 
 impl PanelRenderer {
@@ -128,10 +141,60 @@ impl PanelRenderer {
             text: String::new(),
             line_kinds: Vec::new(),
             thumbnails: Vec::new(),
+            thumb_key_w: THUMB_WIDTH,
             font_size,
             opacity: (opacity.clamp(0.0, 1.0) * 255.0).round() as u8,
             scale,
+            canvas_w: CANVAS_W,
+            canvas_h: CANVAS_H,
+            left_half: false,
         })
+    }
+
+    fn panel_box(&self) -> PanelBox {
+        if self.left_half {
+            PanelBox::floating(self.canvas_w, self.canvas_h)
+        } else {
+            PanelBox::notch_default()
+        }
+    }
+
+    fn content_bounds(&self, pbox: PanelBox) -> (i32, u32, u32) {
+        let content_x = pbox.bx + INSET;
+        let content_w = (pbox.w - INSET * 2).max(200) as u32;
+        let body_h = if self.left_half {
+            (pbox.dock_y - BODY_TOP - 8).max(160) as u32
+        } else {
+            BODY_HEIGHT
+        };
+        (content_x, content_w, body_h)
+    }
+
+    pub fn set_viewport(&mut self, width: u32, height: u32, left_half: bool) {
+        let w = width.max(360);
+        let h = height.max(300);
+        if self.canvas_w == w && self.canvas_h == h && self.left_half == left_half {
+            return;
+        }
+        self.canvas_w = w;
+        self.canvas_h = h;
+        self.left_half = left_half;
+        let pbox = self.panel_box();
+        let (_, content_w, body_h) = self.content_bounds(pbox);
+        let scroll = self.body.scroll();
+        set_scaled_size(
+            &mut self.body,
+            &mut self.font,
+            content_w as f32,
+            body_h as f32,
+            self.scale,
+        );
+        if !self.text.is_empty() {
+            let text = self.text.clone();
+            self.relayout_text(&text);
+        }
+        self.body.set_scroll(scroll);
+        self.body.shape_until_scroll(&mut self.font, false);
     }
 
     pub fn scale(&self) -> f32 {
@@ -153,11 +216,12 @@ impl PanelRenderer {
             self.font_size * 1.46,
             self.scale,
         );
+        let (_, content_w, body_h) = self.content_bounds(self.panel_box());
         set_scaled_size(
             &mut self.body,
             &mut self.font,
-            CONTENT_WIDTH as f32,
-            BODY_HEIGHT as f32,
+            content_w as f32,
+            body_h as f32,
             self.scale,
         );
         set_scaled_metrics(&mut self.label, &mut self.font, 11.5, 15.5, self.scale);
@@ -199,7 +263,8 @@ impl PanelRenderer {
         }
         let old = self.body.scroll();
         let mut scroll = old;
-        scroll.vertical += delta.clamp(-(BODY_H as f32), BODY_H as f32) * self.scale;
+        let max_step = (self.canvas_h as f32).max(BODY_H as f32);
+        scroll.vertical += delta.clamp(-max_step, max_step) * self.scale;
         self.body.set_scroll(scroll);
         self.body.shape_until_scroll(&mut self.font, false);
         self.body.scroll() != old
@@ -229,6 +294,828 @@ impl PanelRenderer {
             .into_premultiplied_image("Invalid overlay frame")
     }
 
+    fn measured_body_height_pt(&self) -> f32 {
+        self.body
+            .layout_runs()
+            .map(|r| (r.line_top + r.line_height) / self.scale)
+            .fold(0.0_f32, f32::max)
+    }
+
+    /// Compute top-stacked screenshot strip height, pinned floating bar `bar_y`, and growing answer tray.
+    #[allow(clippy::too_many_arguments)]
+    pub fn measure_floating_layout(
+        &mut self,
+        text: &str,
+        shot_count: usize,
+        processing: bool,
+        has_answer: bool,
+        has_toast: bool,
+        view_mode: ViewMode,
+        menu_open: bool,
+        max_canvas_h: u32,
+    ) -> FloatingLayout {
+        let bar_y = if shot_count > 0 { FLOAT_SHOTS_ROW_H } else { 0 };
+        let has_tray = processing || has_answer || view_mode == ViewMode::Settings || menu_open;
+        if !has_tray {
+            let toast_h = if has_toast { FLOAT_BAR_GAP + 30 } else { 0 };
+            return FloatingLayout {
+                canvas_w: FLOAT_BAR_W as u32,
+                canvas_h: (bar_y + FLOAT_BAR_H + toast_h) as u32,
+                bar_y,
+                tray: None,
+            };
+        }
+        let canvas_w = FLOAT_TRAY_W as u32;
+        let tray_top = (bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP) as u32;
+        let max_tray_h = max_canvas_h.saturating_sub(tray_top).max(180);
+        if view_mode == ViewMode::Settings {
+            let tray_h = 432.min(max_tray_h).max(320);
+            return FloatingLayout {
+                canvas_w,
+                canvas_h: tray_top + tray_h,
+                bar_y,
+                tray: Some(PanelBox::floating_tray(bar_y, canvas_w, tray_h)),
+            };
+        }
+        let tray_h = if processing && !has_answer && text_is_waiting_stub(text) {
+            196
+        } else {
+            let content_w = (canvas_w - FLOAT_TRAY_INSET as u32 * 2).max(280);
+            let body_max_h = max_tray_h
+                .saturating_sub(FLOAT_TRAY_HEADER_H as u32 + 58)
+                .max(160);
+            set_scaled_size(
+                &mut self.body,
+                &mut self.font,
+                content_w as f32,
+                body_max_h as f32,
+                self.scale,
+            );
+            if text != self.text {
+                self.relayout_text(text);
+            }
+            let measured = (self.measured_body_height_pt().ceil() as u32).max(48);
+            (18 + FLOAT_TRAY_HEADER_H as u32 + measured + 52).clamp(136, max_tray_h)
+        };
+        FloatingLayout {
+            canvas_w,
+            canvas_h: tray_top + tray_h,
+            bar_y,
+            tray: Some(PanelBox::floating_tray(bar_y, canvas_w, tray_h)),
+        }
+    }
+
+    /// Render stacked screenshots above the bar, borderless Hex glass bar, optional toast, and tray.
+    pub fn render_floating_premultiplied(
+        &mut self,
+        spec: &PanelRenderFrame<'_>,
+        layout: FloatingLayout,
+        has_answer: bool,
+        status_badge: Option<&str>,
+    ) -> Result<RgbaImage> {
+        if self.glyphs.image_cache.len() > 4096 {
+            self.glyphs.image_cache.clear();
+        }
+
+        let mut frame = Canvas::new(layout.canvas_w, layout.canvas_h, self.scale)
+            .ok_or_else(|| Error::new("Could not allocate floating overlay frame"))?;
+
+        let shot_count = spec.shots.shots().len();
+        if shot_count > 0 && layout.bar_y > 0 {
+            self.draw_above_thumbnails(&mut frame, layout.canvas_w, spec.shots, spec.hover);
+        } else {
+            self.retain_thumbnails(spec.shots);
+        }
+
+        self.draw_floating_top_bar(&mut frame, spec, layout.canvas_w, layout.bar_y);
+
+        if let Some(pbox) = layout.tray {
+            self.draw_floating_tray(&mut frame, spec, pbox, has_answer, status_badge);
+        } else if let Some(toast) = status_badge {
+            self.draw_floating_toast(
+                &mut frame,
+                layout.canvas_w,
+                layout.bar_y,
+                toast,
+                spec.activity,
+            );
+        }
+
+        frame.into_premultiplied_image("Invalid floating overlay frame")
+    }
+
+    fn draw_above_thumbnails(
+        &mut self,
+        frame: &mut Canvas,
+        canvas_w: u32,
+        shots: &ShotBuffer,
+        hover: Option<(f32, f32)>,
+    ) {
+        self.update_thumbnails_sized(shots, FLOAT_SHOT_W, FLOAT_SHOT_H);
+        let bar_x = floating_bar_rect(canvas_w, 0).x;
+        let total = self.thumbnails.len();
+        let visible = total.min(5);
+        let start = total.saturating_sub(visible);
+        for (slot, index) in (start..total).enumerate() {
+            let x = bar_x + slot as i32 * (FLOAT_SHOT_W as i32 + FLOAT_SHOT_GAP);
+            let tile = Rect {
+                x,
+                y: 0,
+                width: FLOAT_SHOT_W,
+                height: FLOAT_SHOT_H,
+            };
+            let del_rect = Rect {
+                x: x + FLOAT_SHOT_W as i32 - 20,
+                y: 4,
+                width: 16,
+                height: 16,
+            };
+            let del_hover = hover_in(del_rect, hover);
+            let tile_hovered = hover_in(tile, hover) || del_hover;
+            draw_hex_glass_shell(frame, tile, 8.0, 220, tile_hovered.then_some(WATER_CYAN));
+            if let Some(pixmap) = &self.thumbnails[index].1 {
+                let px =
+                    x as f32 + (FLOAT_SHOT_W as f32 - pixmap.width() as f32 / self.scale) * 0.5;
+                let py = (FLOAT_SHOT_H as f32 - pixmap.height() as f32 / self.scale) * 0.5;
+                frame.draw_pixmap_at(px, py, pixmap.as_ref());
+            }
+
+            if total > 1 || tile_hovered {
+                let badge = Rect {
+                    x: x + 6,
+                    y: 5,
+                    width: 15,
+                    height: 13,
+                };
+                fill_rounded_rect(frame, badge, 4.0, [25, 25, 28, 210]);
+                self.draw_compact_label(
+                    frame,
+                    &(index + 1).to_string(),
+                    Rect {
+                        x: badge.x + 4,
+                        y: badge.y,
+                        width: 11,
+                        height: 13,
+                    },
+                    Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                    Weight::SEMIBOLD,
+                );
+            }
+
+            if tile_hovered {
+                fill_rounded_rect(
+                    frame,
+                    del_rect,
+                    8.0,
+                    if del_hover {
+                        [232, 114, 118, 240]
+                    } else {
+                        [25, 25, 28, 225]
+                    },
+                );
+                draw_icon(
+                    frame,
+                    Icon::X,
+                    (del_rect.x + 4) as f32,
+                    (del_rect.y + 4) as f32,
+                    8.0,
+                    [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 245],
+                );
+            }
+        }
+    }
+
+    fn draw_floating_top_bar(
+        &mut self,
+        frame: &mut Canvas,
+        spec: &PanelRenderFrame<'_>,
+        canvas_w: u32,
+        bar_y: i32,
+    ) {
+        let bar = floating_bar_rect(canvas_w, bar_y);
+        let accent = spec.activity.accent();
+        let bar_alpha = self.opacity.clamp(176, 212);
+        // Clean Hex glass shell with zero hard pill borders.
+        draw_hex_glass_shell(
+            frame,
+            bar,
+            12.0,
+            bar_alpha,
+            spec.activity.is_processing().then_some(accent),
+        );
+
+        let shot_count = spec.shots.shots().len();
+        let has_content = shot_count > 0 || !spec.text.is_empty();
+
+        for (hit, rect) in floating_bar_buttons(canvas_w, bar_y) {
+            let hovered = hover_in(rect, spec.hover);
+            match hit {
+                PanelHit::CaptureShot => {
+                    if hovered {
+                        fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
+                    }
+                    let shot_label = match shot_count {
+                        0 => "Take first screenshot",
+                        1 => "Take second screenshot",
+                        _ => "Take next screenshot",
+                    };
+                    self.draw_sized_label(
+                        frame,
+                        shot_label,
+                        Rect {
+                            x: rect.x + 10,
+                            y: rect.y + 8,
+                            width: 158,
+                            height: 18,
+                        },
+                        12.0,
+                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                        Weight::MEDIUM,
+                    );
+                    self.draw_vector_keycaps(
+                        frame,
+                        rect.x + 174,
+                        rect.y + 6,
+                        &[
+                            KeyCap::Vec(Icon::KeyCtrl),
+                            KeyCap::Vec(Icon::KeyShift),
+                            KeyCap::Vec(Icon::KeySpace),
+                        ],
+                    );
+                }
+                PanelHit::NewSession => {
+                    if hovered {
+                        fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
+                    }
+                    let ink = if has_content || hovered {
+                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
+                    } else {
+                        Color::rgba(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215)
+                    };
+                    self.draw_sized_label(
+                        frame,
+                        "Start over",
+                        Rect {
+                            x: rect.x + 10,
+                            y: rect.y + 8,
+                            width: 68,
+                            height: 18,
+                        },
+                        12.0,
+                        ink,
+                        Weight::MEDIUM,
+                    );
+                    self.draw_vector_keycaps(
+                        frame,
+                        rect.x + 82,
+                        rect.y + 6,
+                        &[
+                            KeyCap::Vec(Icon::KeyCtrl),
+                            KeyCap::Vec(Icon::KeyShift),
+                            KeyCap::Char("N"),
+                        ],
+                    );
+                }
+                PanelHit::SendNow => {
+                    if hovered {
+                        fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
+                    }
+                    let processing = spec.activity.is_processing();
+                    let label = if processing { "Solving" } else { "Solve" };
+                    let ink = if processing {
+                        Color::rgb(WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2])
+                    } else if shot_count > 0 || hovered {
+                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
+                    } else {
+                        Color::rgba(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215)
+                    };
+                    self.draw_sized_label(
+                        frame,
+                        label,
+                        Rect {
+                            x: rect.x + 10,
+                            y: rect.y + 8,
+                            width: 48,
+                            height: 18,
+                        },
+                        12.0,
+                        ink,
+                        Weight::MEDIUM,
+                    );
+                    if processing {
+                        draw_thinking_dots(
+                            frame,
+                            (rect.x + 70) as f32,
+                            (rect.y + 16) as f32,
+                            spec.phase,
+                            false,
+                            0.9,
+                        );
+                    } else {
+                        self.draw_vector_keycaps(
+                            frame,
+                            rect.x + 62,
+                            rect.y + 6,
+                            &[
+                                KeyCap::Vec(Icon::KeyCtrl),
+                                KeyCap::Vec(Icon::KeyShift),
+                                KeyCap::Vec(Icon::KeyReturn),
+                            ],
+                        );
+                    }
+                }
+                PanelHit::OpenSettings => {
+                    let active = spec.view_mode == ViewMode::Settings;
+                    if hovered || active {
+                        fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
+                    }
+                    let tint = if active {
+                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 240]
+                    } else if hovered {
+                        [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 240]
+                    } else {
+                        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 225]
+                    };
+                    draw_icon(
+                        frame,
+                        Icon::Settings,
+                        (rect.x + 8) as f32,
+                        (rect.y + 7) as f32,
+                        16.0,
+                        tint,
+                    );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn draw_sized_label(
+        &mut self,
+        frame: &mut Canvas,
+        text: &str,
+        area: Rect,
+        size: f32,
+        color: Color,
+        weight: Weight,
+    ) {
+        set_scaled_metrics(
+            &mut self.label,
+            &mut self.font,
+            size,
+            size * 1.35,
+            self.scale,
+        );
+        set_scaled_size(
+            &mut self.label,
+            &mut self.font,
+            area.width as f32,
+            area.height as f32,
+            self.scale,
+        );
+        let attrs = Attrs::new().family(self.sans).weight(weight);
+        self.label
+            .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
+        draw_buffer_glyphs(
+            frame,
+            &self.label,
+            &mut self.font,
+            &mut self.glyphs,
+            color,
+            area,
+        );
+        set_scaled_metrics(&mut self.label, &mut self.font, 11.5, 15.5, self.scale);
+    }
+
+    fn draw_vector_keycaps(
+        &mut self,
+        frame: &mut Canvas,
+        start_x: i32,
+        y: i32,
+        keys: &[KeyCap<'_>],
+    ) {
+        for (idx, cap) in keys.iter().enumerate() {
+            let key_rect = Rect {
+                x: start_x + idx as i32 * 23,
+                y,
+                width: 20,
+                height: 20,
+            };
+            fill_rounded_rect(frame, key_rect, 5.0, HEX_GLASS_CHIP);
+            match cap {
+                KeyCap::Vec(icon) => {
+                    draw_icon(
+                        frame,
+                        *icon,
+                        (key_rect.x + 4) as f32,
+                        (key_rect.y + 4) as f32,
+                        12.0,
+                        [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 235],
+                    );
+                }
+                KeyCap::Char(glyph) => {
+                    self.draw_keycap_glyph(frame, glyph, key_rect);
+                }
+            }
+        }
+    }
+
+    fn draw_floating_toast(
+        &mut self,
+        frame: &mut Canvas,
+        canvas_w: u32,
+        bar_y: i32,
+        message: &str,
+        activity: HudActivity,
+    ) {
+        let w = 228_u32.min(canvas_w);
+        let h = 30_u32;
+        let x = ((canvas_w as i32 - w as i32) / 2).max(0);
+        let y = bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP;
+        let toast_rect = Rect {
+            x,
+            y,
+            width: w,
+            height: h,
+        };
+        let accent = activity.accent();
+        draw_hex_glass_shell(
+            frame,
+            toast_rect,
+            15.0,
+            self.opacity.clamp(182, 218),
+            Some(accent),
+        );
+        draw_icon(
+            frame,
+            activity.icon(),
+            (x + 12) as f32,
+            (y + 8) as f32,
+            13.0,
+            [accent[0], accent[1], accent[2], 240],
+        );
+        self.draw_sized_label(
+            frame,
+            message,
+            Rect {
+                x: x + 32,
+                y: y + 7,
+                width: w - 42,
+                height: 16,
+            },
+            11.5,
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+            Weight::MEDIUM,
+        );
+    }
+
+    fn draw_floating_tray(
+        &mut self,
+        frame: &mut Canvas,
+        spec: &PanelRenderFrame<'_>,
+        pbox: PanelBox,
+        has_answer: bool,
+        status_badge: Option<&str>,
+    ) {
+        let tray_rect = Rect {
+            x: pbox.bx,
+            y: pbox.by,
+            width: pbox.w as u32,
+            height: pbox.h as u32,
+        };
+        let accent = spec.activity.accent();
+        let tray_alpha = self.opacity.clamp(186, 224);
+        draw_hex_glass_shell(
+            frame,
+            tray_rect,
+            14.0,
+            tray_alpha,
+            spec.activity.is_processing().then_some(accent),
+        );
+
+        if spec.view_mode == ViewMode::Settings {
+            if let Some(mut sub) = Canvas::new(pbox.w as u32, pbox.h as u32, self.scale) {
+                let mut tp = TextPainter {
+                    font: &mut self.font,
+                    glyphs: &mut self.glyphs,
+                    label: &mut self.label,
+                    sans: self.sans,
+                    scale: self.scale,
+                };
+                let local_box = PanelBox {
+                    bx: 0,
+                    by: 0,
+                    ..pbox
+                };
+                let local_hover = spec
+                    .hover
+                    .map(|(hx, hy)| (hx - pbox.bx as f32, hy - pbox.by as f32));
+                draw_settings_view_in(
+                    &mut sub,
+                    &mut tp,
+                    local_box,
+                    spec.settings_pane,
+                    spec.settings,
+                    self.opacity.max(225),
+                    local_hover,
+                    spec.saved_flash,
+                );
+                frame.draw_pixmap_at(pbox.bx as f32, pbox.by as f32, sub.pixmap_ref());
+            }
+            return;
+        }
+
+        if spec.activity.is_processing() {
+            draw_water_wave_bar(
+                frame,
+                (pbox.bx + FLOAT_TRAY_INSET) as f32,
+                (pbox.by + 3) as f32,
+                (pbox.w - FLOAT_TRAY_INSET * 2) as f32,
+                accent,
+                spec.phase,
+            );
+        }
+
+        let content_x = pbox.bx + FLOAT_TRAY_INSET;
+        let content_w = (pbox.w - FLOAT_TRAY_INSET * 2).max(240) as u32;
+        let show_wait =
+            spec.activity.is_processing() && !has_answer && text_is_waiting_stub(spec.text);
+
+        let header_title = if show_wait || spec.activity.is_processing() {
+            "Analyzing Problem  (Trackpad or ^⌥HJKL to scroll)"
+        } else {
+            "Solution"
+        };
+        self.draw_sized_label(
+            frame,
+            header_title,
+            Rect {
+                x: content_x,
+                y: pbox.by + 16,
+                width: content_w.saturating_sub(180),
+                height: 20,
+            },
+            12.5,
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+            Weight::SEMIBOLD,
+        );
+        if let Some(badge) = status_badge {
+            let badge_rect = Rect {
+                x: content_x + content_w as i32 - 172,
+                y: pbox.by + 14,
+                width: 172,
+                height: 22,
+            };
+            fill_rounded_rect(frame, badge_rect, 11.0, HEX_GLASS_CHIP);
+            draw_icon(
+                frame,
+                spec.activity.icon(),
+                (badge_rect.x + 8) as f32,
+                (badge_rect.y + 5) as f32,
+                12.0,
+                [accent[0], accent[1], accent[2], 235],
+            );
+            self.draw_sized_label(
+                frame,
+                badge,
+                Rect {
+                    x: badge_rect.x + 25,
+                    y: badge_rect.y + 4,
+                    width: 140,
+                    height: 15,
+                },
+                11.0,
+                Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                Weight::MEDIUM,
+            );
+        }
+
+        let body_top = pbox.by + 18 + FLOAT_TRAY_HEADER_H;
+        let body_h = (pbox.dock_y - body_top - 8).max(40) as u32;
+        if spec.text != self.text {
+            set_scaled_size(
+                &mut self.body,
+                &mut self.font,
+                content_w as f32,
+                body_h as f32,
+                self.scale,
+            );
+            self.relayout_text(spec.text);
+        }
+
+        if show_wait {
+            draw_skeleton_shimmer(frame, content_x, body_top + 4, content_w, spec.phase);
+        } else {
+            self.draw_body_decorations_at(frame, content_x, body_top, body_h, accent);
+            draw_buffer_glyphs(
+                frame,
+                &self.body,
+                &mut self.font,
+                &mut self.glyphs,
+                Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                Rect {
+                    x: content_x,
+                    y: body_top,
+                    width: content_w,
+                    height: body_h,
+                },
+            );
+        }
+
+        draw_hairline(
+            frame,
+            content_x as f32,
+            pbox.dock_y as f32,
+            content_w as f32,
+            HEX_GLASS_DIVIDER,
+        );
+        for (hit, rect) in floating_tray_buttons(pbox) {
+            let hovered = hover_in(rect, spec.hover);
+            match hit {
+                PanelHit::ToggleClickThrough | PanelHit::ToggleMenu | PanelHit::Hide => {
+                    let (icon, active) = match hit {
+                        PanelHit::ToggleClickThrough => (
+                            if spec.footer.click_through {
+                                Icon::MousePointer
+                            } else {
+                                Icon::ScrollText
+                            },
+                            !spec.footer.click_through,
+                        ),
+                        PanelHit::ToggleMenu => (Icon::Layers, spec.menu_open),
+                        _ => (Icon::X, false),
+                    };
+                    if hovered || active {
+                        fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
+                    }
+                    let tint = if active {
+                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 245]
+                    } else if hovered {
+                        [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 240]
+                    } else {
+                        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 220]
+                    };
+                    draw_icon(
+                        frame,
+                        icon,
+                        (rect.x + 6) as f32,
+                        (rect.y + 5) as f32,
+                        14.0,
+                        tint,
+                    );
+                }
+                PanelHit::Copy => {
+                    let copied = spec.activity == HudActivity::Copied;
+                    if copied {
+                        fill_rounded_rect(frame, rect, 7.0, [32, 62, 49, 195]);
+                    } else if hovered || spec.footer.has_code {
+                        fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
+                    }
+                    let copy_ink = if copied {
+                        Color::rgb(WATER_MINT[0], WATER_MINT[1], WATER_MINT[2])
+                    } else if spec.footer.has_code {
+                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
+                    } else {
+                        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2])
+                    };
+                    self.draw_sized_label(
+                        frame,
+                        if copied { "Copied" } else { "Copy" },
+                        Rect {
+                            x: rect.x + 10,
+                            y: rect.y + 4,
+                            width: 44,
+                            height: 16,
+                        },
+                        11.5,
+                        copy_ink,
+                        Weight::SEMIBOLD,
+                    );
+                    if !copied {
+                        self.draw_vector_keycaps(
+                            frame,
+                            rect.x + 56,
+                            rect.y + 2,
+                            &[
+                                KeyCap::Vec(Icon::KeyCtrl),
+                                KeyCap::Vec(Icon::KeyShift),
+                                KeyCap::Char("A"),
+                            ],
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        if spec.menu_open || spec.menu_reveal > 0.02 {
+            let mut tp = TextPainter {
+                font: &mut self.font,
+                glyphs: &mut self.glyphs,
+                label: &mut self.label,
+                sans: self.sans,
+                scale: self.scale,
+            };
+            draw_morph_menu_in(
+                frame,
+                &mut tp,
+                pbox,
+                spec.settings,
+                spec.menu_reveal,
+                spec.hover,
+            );
+        }
+    }
+
+    fn draw_thumbnails_row(
+        &mut self,
+        frame: &mut Canvas,
+        pbox: PanelBox,
+        shots: &ShotBuffer,
+        hover: Option<(f32, f32)>,
+    ) {
+        self.update_thumbnails_sized(shots, THUMB_WIDTH, THUMB_HEIGHT);
+        let content_x = pbox.bx + INSET;
+        let content_w = (pbox.w - INSET * 2).max(200);
+        let thumb_count = self.thumbnails.len();
+        for index in 0..thumb_count {
+            let x = content_x + index as i32 * (THUMB_WIDTH as i32 + 6);
+            if x + THUMB_WIDTH as i32 > content_x + content_w {
+                break;
+            }
+            let tile = Rect {
+                x,
+                y: pbox.thumb_y,
+                width: THUMB_WIDTH,
+                height: THUMB_HEIGHT,
+            };
+            let del_rect = Rect {
+                x: x + THUMB_WIDTH as i32 - 14,
+                y: pbox.thumb_y + 1,
+                width: 13,
+                height: 13,
+            };
+            let del_hover = hover_in(del_rect, hover);
+            let tile_hovered = hover_in(tile, hover) || del_hover;
+            fill_rounded_rect(frame, tile, 6.0, THUMB_BG);
+            if let Some(pixmap) = &self.thumbnails[index].1 {
+                let px = x as f32 + (THUMB_WIDTH as f32 - pixmap.width() as f32 / self.scale) * 0.5;
+                let py = pbox.thumb_y as f32
+                    + (THUMB_HEIGHT as f32 - pixmap.height() as f32 / self.scale) * 0.5;
+                frame.draw_pixmap_at(px, py, pixmap.as_ref());
+            }
+            let border_color = if tile_hovered {
+                [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 225]
+            } else if index + 1 == thumb_count {
+                [167, 139, 250, 130]
+            } else {
+                CARD_BORDER
+            };
+            stroke_rounded_rect(frame, tile, 6.0, 1.0, border_color);
+
+            let badge = Rect {
+                x: x + 3,
+                y: pbox.thumb_y + 3,
+                width: 13,
+                height: 11,
+            };
+            fill_rounded_rect(frame, badge, 3.5, [10, 12, 16, 185]);
+            self.draw_compact_label(
+                frame,
+                &(index + 1).to_string(),
+                Rect {
+                    x: badge.x + 3,
+                    y: badge.y - 1,
+                    width: 11,
+                    height: 12,
+                },
+                Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                Weight::SEMIBOLD,
+            );
+
+            if tile_hovered {
+                fill_rounded_rect(
+                    frame,
+                    del_rect,
+                    6.5,
+                    if del_hover {
+                        [232, 114, 118, 240]
+                    } else {
+                        [16, 19, 23, 220]
+                    },
+                );
+                draw_icon(
+                    frame,
+                    Icon::X,
+                    (del_rect.x + 3) as f32,
+                    (del_rect.y + 3) as f32,
+                    7.0,
+                    [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 245],
+                );
+            }
+        }
+    }
+
     fn render_morph_canvas(
         &mut self,
         spec: &PanelRenderFrame<'_>,
@@ -238,46 +1125,66 @@ impl PanelRenderer {
             self.glyphs.image_cache.clear();
         }
 
-        let mut frame = Canvas::new(CANVAS_W, CANVAS_H, self.scale)
+        let pbox = self.panel_box();
+        let (content_x, content_w, body_h) = self.content_bounds(pbox);
+        let mut frame = Canvas::new(self.canvas_w, self.canvas_h, self.scale)
             .ok_or_else(|| Error::new("Could not allocate overlay frame"))?;
         let accent = spec.activity.accent();
         let reveal = spec.reveal.clamp(0.0, 1.0);
-        let tide_shift = ((1.0 - reveal) * -10.0).round() as i32;
+        let tide_shift = if self.left_half {
+            0
+        } else {
+            ((1.0 - reveal) * -10.0).round() as i32
+        };
 
-        if let Some((mw, mh)) = morph_size {
-            if mh < 56.0 {
-                let w = mw.clamp(76.0, BODY_W as f32);
-                let h = mh.clamp(12.0, BODY_H as f32);
-                let bx = (CANVAS_W as f32 - w) * 0.5;
-                let radius = (15.0 + (h / BODY_H as f32) * 7.0).min(22.0);
-                let body_rgba = [GLASS_TINT[0], GLASS_TINT[1], GLASS_TINT[2], self.opacity];
-                draw_notch_shell(&mut frame, bx, 0.0, w, h, radius, w > 110.0, body_rgba);
-                return Ok(frame);
+        if !self.left_half {
+            if let Some((mw, mh)) = morph_size {
+                if mh < 56.0 {
+                    let w = mw.clamp(76.0, BODY_W as f32);
+                    let h = mh.clamp(12.0, BODY_H as f32);
+                    let bx = (CANVAS_W as f32 - w) * 0.5;
+                    let radius = (15.0 + (h / BODY_H as f32) * 7.0).min(22.0);
+                    let body_rgba = [GLASS_TINT[0], GLASS_TINT[1], GLASS_TINT[2], self.opacity];
+                    draw_notch_shell(&mut frame, bx, 0.0, w, h, radius, w > 110.0, body_rgba);
+                    return Ok(frame);
+                }
             }
         }
 
-        // 1. Notch-attached smoked charcoal-slate glass shell with 12x12 concave ears & bottom r=22.
         let body_rgba = [GLASS_TINT[0], GLASS_TINT[1], GLASS_TINT[2], self.opacity];
-        if let Some(shell) = draw_notch_shell(
-            &mut frame,
-            BX as f32,
-            0.0,
-            BODY_W as f32,
-            BODY_H as f32,
-            22.0,
-            true,
-            body_rgba,
-        ) {
+        let shell_opt = if self.left_half {
+            let shell_rect = Rect {
+                x: pbox.bx,
+                y: 0,
+                width: pbox.w as u32,
+                height: pbox.h as u32,
+            };
+            fill_rounded_rect(&mut frame, shell_rect, 14.0, body_rgba);
+            stroke_rounded_rect(&mut frame, shell_rect, 14.0, 1.0, [255, 255, 255, 32]);
+            crate::theme::rect_path(shell_rect, 14.0)
+        } else {
+            draw_notch_shell(
+                &mut frame,
+                BX as f32,
+                0.0,
+                BODY_W as f32,
+                BODY_H as f32,
+                22.0,
+                true,
+                body_rgba,
+            )
+        };
+        if let Some(shell) = shell_opt {
             if spec.view_mode == ViewMode::Solver {
                 let mist_color = if spec.activity.is_processing() {
-                    [accent[0], accent[1], accent[2], 32]
+                    [accent[0], accent[1], accent[2], 28]
                 } else {
-                    [58, 86, 92, 34]
+                    [44, 60, 74, 24]
                 };
                 if let Some(glow) = RadialGradient::new(
-                    Point::from_xy(BX as f32 + BODY_W as f32 * 0.5, BODY_H as f32 - 84.0),
-                    Point::from_xy(BX as f32 + BODY_W as f32 * 0.5, BODY_H as f32 - 84.0),
-                    250.0,
+                    Point::from_xy(pbox.bx as f32 + pbox.w as f32 * 0.5, pbox.h as f32 - 96.0),
+                    Point::from_xy(pbox.bx as f32 + pbox.w as f32 * 0.5, pbox.h as f32 - 96.0),
+                    280.0,
                     vec![
                         GradientStop::new(
                             0.0,
@@ -312,9 +1219,10 @@ impl PanelRenderer {
                     sans: self.sans,
                     scale: self.scale,
                 };
-                draw_settings_view(
+                draw_settings_view_in(
                     &mut frame,
                     &mut tp,
+                    pbox,
                     spec.settings_pane,
                     spec.settings,
                     self.opacity.max(225),
@@ -323,52 +1231,12 @@ impl PanelRenderer {
                 );
             }
             ViewMode::Solver => {
-                // Lighter frosted slate header band + subtle bottom divider.
-                fill_rounded_rect(
-                    &mut frame,
-                    Rect {
-                        x: BX + 1,
-                        y: 1,
-                        width: BODY_W - 2,
-                        height: 41,
-                    },
-                    2.0,
-                    [
-                        HEADER_BAND_TINT[0],
-                        HEADER_BAND_TINT[1],
-                        HEADER_BAND_TINT[2],
-                        self.opacity.min(188),
-                    ],
-                );
                 draw_hairline(
                     &mut frame,
-                    (BX + 1) as f32,
-                    42.0,
-                    (BODY_W - 2) as f32,
-                    [255, 255, 255, 22],
-                );
-
-                // Darker smoked footer band aligned to bottom rounded shell.
-                draw_bottom_band(
-                    &mut frame,
-                    BX + 1,
-                    433,
-                    BODY_W - 2,
-                    BODY_H - 434,
-                    21.0,
-                    [
-                        FOOTER_BAND_TINT[0],
-                        FOOTER_BAND_TINT[1],
-                        FOOTER_BAND_TINT[2],
-                        self.opacity.saturating_add(14).min(242),
-                    ],
-                );
-                draw_hairline(
-                    &mut frame,
-                    (BX + 1) as f32,
-                    432.0,
-                    (BODY_W - 2) as f32,
-                    [255, 255, 255, 18],
+                    content_x as f32,
+                    41.0,
+                    content_w as f32,
+                    [255, 255, 255, 14],
                 );
 
                 if spec.text != self.text {
@@ -376,13 +1244,21 @@ impl PanelRenderer {
                 }
 
                 if spec.activity.is_processing() {
-                    draw_water_wave_bar(&mut frame, accent, spec.phase);
-                } else if text_is_waiting_stub(spec.text) {
-                    draw_static_dot_grid(&mut frame, 18.0, 0.85, 8);
+                    draw_water_wave_bar(
+                        &mut frame,
+                        content_x as f32,
+                        2.0,
+                        content_w as f32,
+                        accent,
+                        spec.phase,
+                    );
+                } else if text_is_waiting_stub(spec.text) && !self.left_half {
+                    draw_static_dot_grid(&mut frame, 18.0, 0.85, 7);
                 }
 
                 self.draw_top_chrome(
                     &mut frame,
+                    pbox,
                     spec.footer,
                     spec.activity,
                     spec.phase,
@@ -396,13 +1272,14 @@ impl PanelRenderer {
                 if show_processing_veil {
                     self.draw_processing_stage(
                         &mut frame,
+                        pbox,
                         spec.shots.shots().len(),
                         spec.activity,
                         spec.phase,
                         tide_shift,
                     );
                 } else {
-                    self.draw_body_decorations(&mut frame, accent, tide_shift);
+                    self.draw_body_decorations(&mut frame, pbox, body_h, accent, tide_shift);
                     draw_buffer_glyphs(
                         &mut frame,
                         &self.body,
@@ -410,99 +1287,26 @@ impl PanelRenderer {
                         &mut self.glyphs,
                         Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
                         Rect {
-                            x: CONTENT_X,
+                            x: content_x,
                             y: BODY_TOP + tide_shift,
-                            width: CONTENT_WIDTH,
-                            height: BODY_HEIGHT,
+                            width: content_w,
+                            height: body_h,
                         },
                     );
                 }
 
-                draw_hairline(
-                    &mut frame,
-                    CONTENT_X as f32,
-                    DOCK_Y as f32,
-                    CONTENT_WIDTH as f32,
-                    [255, 255, 255, 20],
-                );
-
-                self.update_thumbnails(spec.shots);
-                let thumb_count = self.thumbnails.len();
-                for index in 0..thumb_count {
-                    let x = CONTENT_X + index as i32 * (THUMB_WIDTH as i32 + 6);
-                    let tile = Rect {
-                        x,
-                        y: THUMB_Y,
-                        width: THUMB_WIDTH,
-                        height: THUMB_HEIGHT,
-                    };
-                    let tile_hovered = hover_in(tile, spec.hover);
-                    fill_rounded_rect(&mut frame, tile, 7.0, THUMB_BG);
-                    if let Some(pixmap) = &self.thumbnails[index].1 {
-                        let px = x as f32
-                            + (THUMB_WIDTH as f32 - pixmap.width() as f32 / self.scale) * 0.5;
-                        let py = THUMB_Y as f32
-                            + (THUMB_HEIGHT as f32 - pixmap.height() as f32 / self.scale) * 0.5;
-                        frame.draw_pixmap_at(px, py, pixmap.as_ref());
-                    }
-                    let border_color = if tile_hovered {
-                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 235]
-                    } else if index + 1 == thumb_count {
-                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 150]
-                    } else {
-                        CARD_BORDER
-                    };
-                    stroke_rounded_rect(&mut frame, tile, 7.0, 1.0, border_color);
-
-                    let badge = Rect {
-                        x: x + 3,
-                        y: THUMB_Y + 3,
-                        width: 14,
-                        height: 12,
-                    };
-                    fill_rounded_rect(&mut frame, badge, 4.0, [10, 12, 18, 212]);
-                    self.draw_compact_label(
+                if spec.shots.shots().len() > 0 {
+                    draw_hairline(
                         &mut frame,
-                        &(index + 1).to_string(),
-                        Rect {
-                            x: badge.x + 3,
-                            y: badge.y - 1,
-                            width: 12,
-                            height: 13,
-                        },
-                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
-                        Weight::SEMIBOLD,
-                    );
-
-                    // Per-shot top-right delete button (`X`) inside thumbnail corner.
-                    let del_rect = Rect {
-                        x: x + THUMB_WIDTH as i32 - 14,
-                        y: THUMB_Y + 1,
-                        width: 13,
-                        height: 13,
-                    };
-                    let del_hover = hover_in(del_rect, spec.hover);
-                    fill_rounded_rect(
-                        &mut frame,
-                        del_rect,
-                        6.5,
-                        if del_hover {
-                            [232, 114, 118, 235]
-                        } else {
-                            [14, 17, 20, 210]
-                        },
-                    );
-                    draw_icon(
-                        &mut frame,
-                        Icon::X,
-                        (del_rect.x + 3) as f32,
-                        (del_rect.y + 3) as f32,
-                        7.0,
-                        [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 245],
+                        content_x as f32,
+                        pbox.dock_y as f32,
+                        content_w as f32,
+                        [255, 255, 255, 14],
                     );
                 }
+                self.draw_thumbnails_row(&mut frame, pbox, spec.shots, spec.hover);
 
-                self.draw_footer(&mut frame, spec.footer, spec.activity, spec.hover);
+                self.draw_footer(&mut frame, pbox, spec.footer, spec.activity, spec.hover);
 
                 if spec.menu_open || spec.menu_reveal > 0.02 {
                     let mut tp = TextPainter {
@@ -512,9 +1316,10 @@ impl PanelRenderer {
                         sans: self.sans,
                         scale: self.scale,
                     };
-                    draw_morph_menu(
+                    draw_morph_menu_in(
                         &mut frame,
                         &mut tp,
+                        pbox,
                         spec.settings,
                         spec.menu_reveal,
                         spec.hover,
@@ -523,51 +1328,54 @@ impl PanelRenderer {
             }
         }
 
-        if let Some((mw, mh)) = morph_size {
-            let w = mw.clamp(76.0, BODY_W as f32);
-            let h = mh.clamp(20.0, BODY_H as f32);
-            if (w - BODY_W as f32).abs() > 1.5 || (h - BODY_H as f32).abs() > 1.5 {
-                let bx = (CANVAS_W as f32 - w) * 0.5;
-                let radius = (15.0 + (h / BODY_H as f32) * 7.0).min(22.0);
-                let (body, ear_l, ear_r) = notch_silhouette_paths(bx, 0.0, w, h, radius, w > 110.0);
-                if let Some(mut mask) = frame.new_mask() {
-                    let tx = frame.transform();
-                    if let Some(p) = &body {
-                        mask.fill_path(p, FillRule::Winding, true, tx);
+        if !self.left_half {
+            if let Some((mw, mh)) = morph_size {
+                let w = mw.clamp(76.0, BODY_W as f32);
+                let h = mh.clamp(20.0, BODY_H as f32);
+                if (w - BODY_W as f32).abs() > 1.5 || (h - BODY_H as f32).abs() > 1.5 {
+                    let bx = (CANVAS_W as f32 - w) * 0.5;
+                    let radius = (15.0 + (h / BODY_H as f32) * 7.0).min(22.0);
+                    let (body, ear_l, ear_r) =
+                        notch_silhouette_paths(bx, 0.0, w, h, radius, w > 110.0);
+                    if let Some(mut mask) = frame.new_mask() {
+                        let tx = frame.transform();
+                        if let Some(p) = &body {
+                            mask.fill_path(p, FillRule::Winding, true, tx);
+                        }
+                        if let Some(p) = &ear_l {
+                            mask.fill_path(p, FillRule::Winding, true, tx);
+                        }
+                        if let Some(p) = &ear_r {
+                            mask.fill_path(p, FillRule::Winding, true, tx);
+                        }
+                        frame.apply_mask(&mask);
                     }
-                    if let Some(p) = &ear_l {
-                        mask.fill_path(p, FillRule::Winding, true, tx);
-                    }
-                    if let Some(p) = &ear_r {
-                        mask.fill_path(p, FillRule::Winding, true, tx);
-                    }
-                    frame.apply_mask(&mask);
-                }
-                if let Some(body_path) = body {
-                    if let Some(rim_shader) = LinearGradient::new(
-                        Point::from_xy(0.0, 0.0),
-                        Point::from_xy(0.0, h),
-                        vec![
-                            GradientStop::new(0.0, SkiaColor::from_rgba8(240, 245, 255, 68)),
-                            GradientStop::new(0.45, SkiaColor::from_rgba8(240, 245, 255, 24)),
-                            GradientStop::new(1.0, SkiaColor::from_rgba8(240, 245, 255, 16)),
-                        ],
-                        SpreadMode::Pad,
-                        Transform::identity(),
-                    ) {
-                        let border = Paint {
-                            shader: rim_shader,
-                            anti_alias: true,
-                            ..Paint::default()
-                        };
-                        frame.stroke_path(
-                            &body_path,
-                            &border,
-                            &Stroke {
-                                width: 1.0,
-                                ..Stroke::default()
-                            },
-                        );
+                    if let Some(body_path) = body {
+                        if let Some(rim_shader) = LinearGradient::new(
+                            Point::from_xy(0.0, 0.0),
+                            Point::from_xy(0.0, h),
+                            vec![
+                                GradientStop::new(0.0, SkiaColor::from_rgba8(240, 245, 255, 68)),
+                                GradientStop::new(0.45, SkiaColor::from_rgba8(240, 245, 255, 24)),
+                                GradientStop::new(1.0, SkiaColor::from_rgba8(240, 245, 255, 16)),
+                            ],
+                            SpreadMode::Pad,
+                            Transform::identity(),
+                        ) {
+                            let border = Paint {
+                                shader: rim_shader,
+                                anti_alias: true,
+                                ..Paint::default()
+                            };
+                            frame.stroke_path(
+                                &body_path,
+                                &border,
+                                &Stroke {
+                                    width: 1.0,
+                                    ..Stroke::default()
+                                },
+                            );
+                        }
                     }
                 }
             }
@@ -580,6 +1388,7 @@ impl PanelRenderer {
     fn draw_top_chrome(
         &mut self,
         frame: &mut Canvas,
+        pbox: PanelBox,
         footer: &FooterStatus,
         activity: HudActivity,
         phase: f32,
@@ -589,54 +1398,32 @@ impl PanelRenderer {
     ) {
         let y = TOP_ROW_Y + tide_shift;
         let accent = activity.accent();
+        let content_x = pbox.bx + INSET;
+        let right_content = pbox.bx + pbox.w - INSET;
 
-        let shots_pill = Rect {
-            x: CONTENT_X,
-            y,
-            width: 56,
-            height: 26,
-        };
-        fill_rounded_rect(frame, shots_pill, 13.0, [255, 255, 255, 18]);
-        stroke_rounded_rect(frame, shots_pill, 13.0, 1.0, [255, 255, 255, 28]);
+        // Borderless inline shots indicator + status + model floating cleanly on dark glass.
         draw_icon(
             frame,
             Icon::Camera,
-            (shots_pill.x + 8) as f32,
-            (shots_pill.y + 7) as f32,
+            content_x as f32,
+            (y + 7) as f32,
             12.0,
-            [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 235],
+            [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 220],
         );
         self.draw_compact_label(
             frame,
             &format!("{}/{}", footer.shot_count, footer.max_shots),
             Rect {
-                x: shots_pill.x + 23,
-                y: shots_pill.y + 5,
-                width: 30,
+                x: content_x + 16,
+                y: y + 5,
+                width: 34,
                 height: 16,
             },
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
             Weight::MEDIUM,
         );
 
-        let status_pill = Rect {
-            x: shots_pill.x + 62,
-            y,
-            width: 98,
-            height: 26,
-        };
-        fill_rounded_rect(frame, status_pill, 13.0, [255, 255, 255, 16]);
-        stroke_rounded_rect(
-            frame,
-            status_pill,
-            13.0,
-            1.0,
-            if activity.is_processing() {
-                [accent[0], accent[1], accent[2], 96]
-            } else {
-                [255, 255, 255, 24]
-            },
-        );
+        let status_x = content_x + 54;
         let status_word = match activity {
             HudActivity::Capturing => "Capturing",
             HudActivity::Waiting => "Settling",
@@ -649,8 +1436,8 @@ impl PanelRenderer {
         if activity.is_processing() {
             draw_thinking_dots(
                 frame,
-                (status_pill.x + 11) as f32,
-                (status_pill.y + 13) as f32,
+                (status_x + 4) as f32,
+                (y + 13) as f32,
                 phase,
                 false,
                 1.0,
@@ -659,38 +1446,45 @@ impl PanelRenderer {
                 frame,
                 status_word,
                 Rect {
-                    x: status_pill.x + 36,
-                    y: status_pill.y + 5,
-                    width: 60,
+                    x: status_x + 28,
+                    y: y + 5,
+                    width: 66,
                     height: 16,
                 },
-                Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                Color::rgb(WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2]),
                 Weight::MEDIUM,
             );
         } else {
             draw_icon(
                 frame,
                 activity.icon(),
-                (status_pill.x + 9) as f32,
-                (status_pill.y + 7) as f32,
+                status_x as f32,
+                (y + 7) as f32,
                 12.0,
-                [accent[0], accent[1], accent[2], 235],
+                [accent[0], accent[1], accent[2], 225],
             );
             self.draw_compact_label(
                 frame,
                 status_word,
                 Rect {
-                    x: status_pill.x + 25,
-                    y: status_pill.y + 5,
-                    width: 68,
+                    x: status_x + 16,
+                    y: y + 5,
+                    width: 58,
                     height: 16,
                 },
-                Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
                 Weight::MEDIUM,
             );
         }
 
-        // Model + timing metadata cleanly spaced between status pill and action pills.
+        let buttons = solver_header_buttons_in(pbox);
+        let buttons_left = buttons
+            .iter()
+            .map(|(_, r)| r.x)
+            .min()
+            .unwrap_or(right_content);
+        let meta_x = content_x + 148;
+        let meta_w = (buttons_left - meta_x - 8).max(40) as u32;
         let meta_text = match footer.finished {
             Some((elapsed, _)) => format!("{}  {:.1}s", footer.model, elapsed.as_secs_f64()),
             None => footer.model.clone(),
@@ -699,54 +1493,48 @@ impl PanelRenderer {
             frame,
             &meta_text,
             Rect {
-                x: status_pill.x + 104,
+                x: meta_x,
                 y: y + 5,
-                width: 96,
+                width: meta_w,
                 height: 16,
             },
             Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
-            Weight::MEDIUM,
+            Weight::NORMAL,
         );
 
-        // Right wing: Collapse (`Minimize`), prominent labelled `Copy` pill, and `Send` pill.
-        for (hit, mut rect) in solver_header_buttons() {
+        // Right wing: sleek borderless ghost actions (`Collapse`, `Copy`, `Send`).
+        for (hit, mut rect) in buttons {
             rect.y += tide_shift;
             let hovered = hover_in(rect, hover);
             if hit == PanelHit::Copy {
                 let copied = activity == HudActivity::Copied;
-                let (bg, border, icon, label, ink) = if copied {
-                    (
-                        [32, 62, 49, 240],
-                        [WATER_MINT[0], WATER_MINT[1], WATER_MINT[2], 220],
-                        Icon::Check,
-                        "Copied",
-                        WATER_MINT,
-                    )
+                let (bg, icon, label, ink) = if copied {
+                    ([32, 62, 49, 195], Icon::Check, "Copied", WATER_MINT)
                 } else if footer.has_code {
                     (
-                        if hovered {
-                            [46, 70, 78, 245]
-                        } else {
-                            [34, 54, 61, 238]
-                        },
-                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 195],
+                        [255, 255, 255, if hovered { 26 } else { 14 }],
                         Icon::Copy,
                         "Copy",
-                        INK_PRIMARY,
+                        WATER_CYAN,
                     )
                 } else {
-                    let (b, br) = solver_top_pill_tint(hovered, false);
-                    (b, br, Icon::Copy, "Copy", INK_SECONDARY)
+                    (
+                        [255, 255, 255, if hovered { 18 } else { 0 }],
+                        Icon::Copy,
+                        "Copy",
+                        INK_SECONDARY,
+                    )
                 };
-                fill_rounded_rect(frame, rect, 8.0, bg);
-                stroke_rounded_rect(frame, rect, 8.0, 1.0, border);
+                if bg[3] > 0 {
+                    fill_rounded_rect(frame, rect, 8.0, bg);
+                }
                 draw_icon(
                     frame,
                     icon,
                     (rect.x + 9) as f32,
                     (rect.y + 6) as f32,
                     13.0,
-                    [ink[0], ink[1], ink[2], 245],
+                    [ink[0], ink[1], ink[2], 235],
                 );
                 self.draw_compact_label(
                     frame,
@@ -758,44 +1546,38 @@ impl PanelRenderer {
                         height: 16,
                     },
                     Color::rgb(ink[0], ink[1], ink[2]),
-                    Weight::SEMIBOLD,
+                    Weight::MEDIUM,
                 );
                 continue;
             }
             if hit == PanelHit::SendNow {
                 let ready = footer.shot_count > 0 && !activity.is_processing();
                 let active = activity.is_processing();
-                let (bg, border, label, ink) = if active {
-                    (
-                        [44, 66, 76, 245],
-                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 225],
-                        "Sending",
-                        WATER_CYAN,
-                    )
+                let (bg, label, ink) = if active {
+                    ([132, 198, 214, 34], "Sending", WATER_CYAN)
                 } else if ready {
                     (
-                        if hovered {
-                            [46, 76, 86, 245]
-                        } else {
-                            [34, 60, 68, 240]
-                        },
-                        [WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2], 210],
+                        [167, 139, 250, if hovered { 54 } else { 32 }],
                         "Send",
                         INK_PRIMARY,
                     )
                 } else {
-                    let (b, br) = solver_top_pill_tint(hovered, false);
-                    (b, br, "Send", INK_SECONDARY)
+                    (
+                        [255, 255, 255, if hovered { 18 } else { 0 }],
+                        "Send",
+                        INK_SECONDARY,
+                    )
                 };
-                fill_rounded_rect(frame, rect, 8.0, bg);
-                stroke_rounded_rect(frame, rect, 8.0, 1.0, border);
+                if bg[3] > 0 {
+                    fill_rounded_rect(frame, rect, 8.0, bg);
+                }
                 draw_icon(
                     frame,
                     Icon::Zap,
                     (rect.x + 9) as f32,
                     (rect.y + 6) as f32,
                     13.0,
-                    [ink[0], ink[1], ink[2], 245],
+                    [ink[0], ink[1], ink[2], 235],
                 );
                 self.draw_compact_label(
                     frame,
@@ -807,21 +1589,21 @@ impl PanelRenderer {
                         height: 16,
                     },
                     Color::rgb(ink[0], ink[1], ink[2]),
-                    Weight::SEMIBOLD,
+                    Weight::MEDIUM,
                 );
                 continue;
             }
             if hit == PanelHit::Collapse {
-                let (bg, border) = solver_top_pill_tint(hovered, false);
-                fill_rounded_rect(frame, rect, 8.0, bg);
-                stroke_rounded_rect(frame, rect, 8.0, 1.0, border);
+                if hovered {
+                    fill_rounded_rect(frame, rect, 8.0, solver_top_pill_tint(true, false).0);
+                }
                 draw_icon(
                     frame,
                     Icon::Minimize,
                     (rect.x + 6) as f32,
                     (rect.y + 6) as f32,
                     14.0,
-                    [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 210],
+                    [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 220],
                 );
             }
         }
@@ -830,69 +1612,39 @@ impl PanelRenderer {
     fn draw_processing_stage(
         &mut self,
         frame: &mut Canvas,
+        pbox: PanelBox,
         shot_count: usize,
         activity: HudActivity,
         phase: f32,
         tide_shift: i32,
     ) {
-        let stage = Rect {
-            x: CONTENT_X,
-            y: BODY_TOP + tide_shift,
-            width: CONTENT_WIDTH,
-            height: BODY_HEIGHT - 8,
-        };
-        fill_rounded_rect(frame, stage, 14.0, [255, 255, 255, 9]);
-        stroke_rounded_rect(frame, stage, 14.0, 1.0, [228, 236, 255, 56]);
-
+        let stage_x = pbox.bx + INSET;
+        let stage_w = (pbox.w - INSET * 2).max(200) as u32;
         let top_text = match activity {
             HudActivity::Capturing => "Capturing display frame".to_string(),
             HudActivity::Waiting => format!("Settling {shot_count} captured shots"),
             _ => format!("Analyzing {shot_count} shots for C++17 solution"),
         };
+        let stage_y = BODY_TOP + tide_shift + 12;
         self.draw_compact_label(
             frame,
             &top_text,
             Rect {
-                x: stage.x + 14,
-                y: stage.y + 12,
-                width: stage.width - 28,
+                x: stage_x,
+                y: stage_y,
+                width: stage_w,
                 height: 18,
             },
-            Color::rgba(228, 236, 255, 195),
+            Color::rgba(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 210),
             Weight::NORMAL,
         );
-
-        let badge = Rect {
-            x: stage.x + stage.width as i32 - 116,
-            y: stage.y + stage.height as i32 - 34,
-            width: 104,
-            height: 24,
-        };
-        fill_rounded_rect(frame, badge, 12.0, [11, 12, 16, 218]);
-        stroke_rounded_rect(frame, badge, 12.0, 1.0, [158, 193, 255, 72]);
         draw_thinking_dots(
             frame,
-            (badge.x + 12) as f32,
-            (badge.y + 12) as f32,
+            stage_x as f32 + 4.0,
+            stage_y as f32 + 34.0,
             phase,
             false,
-            1.0,
-        );
-        self.draw_compact_label(
-            frame,
-            if activity == HudActivity::Waiting {
-                "700ms"
-            } else {
-                "Inferring"
-            },
-            Rect {
-                x: badge.x + 38,
-                y: badge.y + 4,
-                width: 60,
-                height: 16,
-            },
-            Color::rgb(220, 233, 255),
-            Weight::MEDIUM,
+            0.9,
         );
     }
 
@@ -922,11 +1674,9 @@ impl PanelRenderer {
                 INK_SECONDARY[1],
                 INK_SECONDARY[2],
             ));
-        let code_attr = Attrs::new().family(Family::Monospace).color(Color::rgb(
-            INK_CODE[0],
-            INK_CODE[1],
-            INK_CODE[2],
-        ));
+        let line_num_attr = Attrs::new()
+            .family(Family::Monospace)
+            .color(Color::rgb(96, 106, 118));
         let inline_code_attr = Attrs::new().family(Family::Monospace).color(Color::rgb(
             WATER_CYAN[0],
             WATER_CYAN[1],
@@ -935,6 +1685,7 @@ impl PanelRenderer {
 
         let mut spans: Vec<(String, Attrs<'_>)> = Vec::new();
         let mut fence: Option<usize> = None;
+        let mut code_line_no: usize = 0;
 
         for raw in text.split_inclusive('\n') {
             let has_newline = raw.ends_with('\n');
@@ -945,24 +1696,24 @@ impl PanelRenderer {
             if let Some(open) = fence {
                 if ticks >= open && ticks == trimmed.len() {
                     fence = None;
+                    code_line_no = 0;
                     continue;
                 }
+                code_line_no += 1;
                 self.line_kinds.push(LineKind::Code);
-                let mut text_line = format!("  {line}");
-                if has_newline {
-                    text_line.push('\n');
-                }
-                spans.push((text_line, code_attr.clone()));
+                spans.push((format!("{code_line_no:>2}  "), line_num_attr.clone()));
+                push_code_line_spans(line, has_newline, &mut spans);
                 continue;
             }
 
             if ticks >= 3 {
                 fence = Some(ticks);
+                code_line_no = 0;
                 let lang = trimmed[ticks..].trim();
                 let header = if lang.is_empty() {
-                    "  code".to_string()
+                    "code".to_string()
                 } else {
-                    format!("  {}", lang.to_ascii_uppercase())
+                    lang.to_ascii_lowercase()
                 };
                 self.line_kinds.push(LineKind::CodeHeader);
                 let mut text_line = header;
@@ -1023,58 +1774,32 @@ impl PanelRenderer {
         self.body.shape_until_scroll(&mut self.font, false);
     }
 
-    fn draw_body_decorations(&self, frame: &mut Canvas, accent: [u8; 3], tide_shift: i32) {
-        let mut code_band: Option<(i32, i32)> = None;
-        let mut code_header_y: Option<i32> = None;
-        let top_limit = BODY_TOP + tide_shift;
-        let bottom_limit = top_limit + BODY_HEIGHT as i32;
+    fn draw_body_decorations(
+        &self,
+        frame: &mut Canvas,
+        pbox: PanelBox,
+        body_h: u32,
+        accent: [u8; 3],
+        tide_shift: i32,
+    ) {
+        self.draw_body_decorations_at(
+            frame,
+            pbox.bx + INSET,
+            BODY_TOP + tide_shift,
+            body_h,
+            accent,
+        );
+    }
 
-        let flush_code_band =
-            |frame: &mut Canvas, band: Option<(i32, i32)>, header: Option<i32>| {
-                let Some((top, bottom)) = band else {
-                    return;
-                };
-                let clamped_top = top.max(top_limit - 2);
-                let clamped_bottom = bottom.min(bottom_limit);
-                if clamped_bottom <= clamped_top {
-                    return;
-                }
-                let rect = Rect {
-                    x: CONTENT_X,
-                    y: clamped_top,
-                    width: CONTENT_WIDTH,
-                    height: (clamped_bottom - clamped_top) as u32,
-                };
-                fill_rounded_rect(frame, rect, 12.0, CARD_SURFACE);
-                if let Some(hy) = header {
-                    if hy >= clamped_top && hy + 20 <= clamped_bottom {
-                        let header_rect = Rect {
-                            x: CONTENT_X,
-                            y: clamped_top,
-                            width: CONTENT_WIDTH,
-                            height: 22,
-                        };
-                        fill_rounded_rect(frame, header_rect, 12.0, CARD_HEADER);
-                        draw_icon(
-                            frame,
-                            Icon::Code,
-                            (CONTENT_X + CONTENT_WIDTH as i32 - 38) as f32,
-                            (clamped_top + 5) as f32,
-                            12.0,
-                            [INK_FAINT[0], INK_FAINT[1], INK_FAINT[2], 210],
-                        );
-                        draw_icon(
-                            frame,
-                            Icon::Copy,
-                            (CONTENT_X + CONTENT_WIDTH as i32 - 20) as f32,
-                            (clamped_top + 5) as f32,
-                            12.0,
-                            [WATER_MINT[0], WATER_MINT[1], WATER_MINT[2], 190],
-                        );
-                    }
-                }
-                stroke_rounded_rect(frame, rect, 12.0, 1.0, CARD_BORDER);
-            };
+    fn draw_body_decorations_at(
+        &self,
+        frame: &mut Canvas,
+        content_x: i32,
+        top_limit: i32,
+        body_h: u32,
+        accent: [u8; 3],
+    ) {
+        let bottom_limit = top_limit + body_h as i32;
 
         for run in self.body.layout_runs() {
             let kind = self
@@ -1089,45 +1814,31 @@ impl PanelRenderer {
             if run_bottom < top_limit || run_top > bottom_limit {
                 continue;
             }
-            match kind {
-                LineKind::CodeHeader => {
-                    flush_code_band(frame, code_band.take(), code_header_y.take());
-                    code_header_y = Some(run_top - 3);
-                    code_band = Some((run_top - 3, run_bottom + 3));
-                }
-                LineKind::Code => {
-                    if let Some((_, bottom)) = &mut code_band {
-                        *bottom = (*bottom).max(run_bottom + 4);
-                    } else {
-                        code_band = Some((run_top - 4, run_bottom + 4));
-                    }
-                }
-                LineKind::Bullet => {
-                    flush_code_band(frame, code_band.take(), code_header_y.take());
-                    if run_top >= top_limit && run_bottom <= bottom_limit {
-                        let dot_y = (run_top as f32 + run_h_pt * 0.48).round();
-                        draw_bullet_droplet(frame, CONTENT_X as f32 + 5.0, dot_y, accent);
-                    }
-                }
-                LineKind::Prose | LineKind::Heading => {
-                    flush_code_band(frame, code_band.take(), code_header_y.take());
-                }
+            if kind == LineKind::Bullet && run_top >= top_limit && run_bottom <= bottom_limit {
+                let dot_y = (run_top as f32 + run_h_pt * 0.48).round();
+                draw_bullet_droplet(frame, content_x as f32 + 5.0, dot_y, accent);
             }
         }
-        flush_code_band(frame, code_band, code_header_y);
     }
 
     fn draw_footer(
         &mut self,
         frame: &mut Canvas,
+        pbox: PanelBox,
         footer: &FooterStatus,
         _activity: HudActivity,
         hover: Option<(f32, f32)>,
     ) {
-        let mid_x = BX + BODY_W as i32 / 2;
-        draw_vertical_hairline(frame, (mid_x + 29) as f32, 442.0, 16.0, [255, 255, 255, 26]);
+        let mid_x = pbox.bx + pbox.w / 2;
+        draw_vertical_hairline(
+            frame,
+            (mid_x + 29) as f32,
+            (pbox.footer_y + 4) as f32,
+            16.0,
+            [255, 255, 255, 26],
+        );
 
-        for (hit, rect) in solver_bottom_buttons() {
+        for (hit, rect) in solver_bottom_buttons_in(pbox) {
             let hovered = hover_in(rect, hover);
             match hit {
                 PanelHit::Hide => {
@@ -1230,6 +1941,7 @@ impl PanelRenderer {
     }
 
     fn draw_keycap_glyph(&mut self, frame: &mut Canvas, text: &str, area: Rect) {
+        set_scaled_metrics(&mut self.label, &mut self.font, 11.0, 14.0, self.scale);
         set_scaled_size(
             &mut self.label,
             &mut self.font,
@@ -1237,11 +1949,17 @@ impl PanelRenderer {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new()
-            .family(Family::Monospace)
-            .weight(Weight::MEDIUM);
+        let attrs = Attrs::new().family(self.sans).weight(Weight::SEMIBOLD);
         self.label
             .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
+        self.label.shape_until_scroll(&mut self.font, false);
+        let text_w_pt = self
+            .label
+            .layout_runs()
+            .map(|r| r.line_w / self.scale)
+            .fold(0.0_f32, f32::max);
+        let dx = ((area.width as f32 - text_w_pt) * 0.5).round().max(0.0) as i32;
+        let dy = ((area.height as f32 - 14.0) * 0.5).round().max(0.0) as i32;
         draw_buffer_glyphs(
             frame,
             &self.label,
@@ -1249,12 +1967,13 @@ impl PanelRenderer {
             &mut self.glyphs,
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
             Rect {
-                x: area.x + 5,
-                y: area.y + 1,
-                width: area.width - 6,
-                height: area.height - 2,
+                x: area.x + dx,
+                y: area.y + dy,
+                width: (area.width as i32 - dx).max(1) as u32,
+                height: (area.height as i32 - dy).max(1) as u32,
             },
         );
+        set_scaled_metrics(&mut self.label, &mut self.font, 11.5, 15.5, self.scale);
     }
 
     fn draw_compact_label(
@@ -1294,7 +2013,11 @@ impl PanelRenderer {
         });
     }
 
-    fn update_thumbnails(&mut self, shots: &ShotBuffer) {
+    fn update_thumbnails_sized(&mut self, shots: &ShotBuffer, thumb_w: u32, thumb_h: u32) {
+        if self.thumb_key_w != thumb_w {
+            self.thumbnails.clear();
+            self.thumb_key_w = thumb_w;
+        }
         self.retain_thumbnails(shots);
         for jpeg in shots.frames() {
             if self
@@ -1307,8 +2030,8 @@ impl PanelRenderer {
             let preview = image::load_from_memory_with_format(jpeg, ImageFormat::Jpeg)
                 .ok()
                 .and_then(|image| {
-                    let tw = ((THUMB_WIDTH as f32 * self.scale).round() as u32).max(THUMB_WIDTH);
-                    let th = ((THUMB_HEIGHT as f32 * self.scale).round() as u32).max(THUMB_HEIGHT);
+                    let tw = ((thumb_w as f32 * self.scale).round() as u32).max(thumb_w);
+                    let th = ((thumb_h as f32 * self.scale).round() as u32).max(thumb_h);
                     let pixels = image.thumbnail(tw, th).into_rgba8();
                     let size = IntSize::from_wh(pixels.width(), pixels.height())?;
                     Pixmap::from_vec(pixels.into_raw(), size)
@@ -1422,42 +2145,200 @@ fn draw_bullet_droplet(frame: &mut Canvas, cx: f32, cy: f32, rgb: [u8; 3]) {
     }
 }
 
-fn draw_bottom_band(
-    frame: &mut Canvas,
-    x: i32,
-    y: i32,
-    w: u32,
-    h: u32,
-    radius: f32,
-    rgba: [u8; 4],
-) {
-    let x0 = x as f32;
-    let y0 = y as f32;
-    let x1 = x0 + w as f32;
-    let y1 = y0 + h as f32;
-    let r = radius.min(w as f32 * 0.5).min(h as f32);
-    let mut pb = PathBuilder::new();
-    pb.move_to(x0, y0);
-    pb.line_to(x1, y0);
-    pb.line_to(x1, y1 - r);
-    pb.quad_to(x1, y1, x1 - r, y1);
-    pb.line_to(x0 + r, y1);
-    pb.quad_to(x0, y1, x0, y1 - r);
-    pb.close();
-    if let Some(path) = pb.finish() {
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
-        paint.anti_alias = true;
-        frame.fill_path(&path, &paint);
+fn is_code_keyword(word: &str) -> bool {
+    matches!(
+        word,
+        "fn" | "def"
+            | "class"
+            | "struct"
+            | "enum"
+            | "impl"
+            | "return"
+            | "if"
+            | "else"
+            | "elif"
+            | "for"
+            | "while"
+            | "in"
+            | "not"
+            | "and"
+            | "or"
+            | "import"
+            | "from"
+            | "as"
+            | "let"
+            | "const"
+            | "mut"
+            | "pub"
+            | "match"
+            | "use"
+            | "raise"
+            | "try"
+            | "except"
+            | "with"
+            | "None"
+            | "True"
+            | "False"
+            | "true"
+            | "false"
+            | "null"
+            | "nullptr"
+            | "void"
+            | "int"
+            | "long"
+            | "auto"
+            | "bool"
+            | "char"
+            | "double"
+            | "float"
+            | "self"
+            | "super"
+            | "break"
+            | "continue"
+            | "switch"
+            | "case"
+            | "default"
+            | "new"
+            | "public"
+            | "private"
+            | "template"
+            | "typename"
+            | "using"
+            | "namespace"
+            | "std"
+            | "async"
+            | "await"
+    )
+}
+
+fn push_code_line_spans<'a>(line: &str, has_newline: bool, out: &mut Vec<(String, Attrs<'a>)>) {
+    let plain = Attrs::new().family(Family::Monospace).color(Color::rgb(
+        INK_CODE[0],
+        INK_CODE[1],
+        INK_CODE[2],
+    ));
+    let kw = Attrs::new()
+        .family(Family::Monospace)
+        .color(Color::rgb(192, 132, 252));
+    let string_attr = Attrs::new().family(Family::Monospace).color(Color::rgb(
+        WATER_MINT[0],
+        WATER_MINT[1],
+        WATER_MINT[2],
+    ));
+    let comment_attr = Attrs::new()
+        .family(Family::Monospace)
+        .color(Color::rgb(116, 128, 142));
+    let type_attr = Attrs::new()
+        .family(Family::Monospace)
+        .color(Color::rgb(125, 211, 252));
+
+    let bytes = line.as_bytes();
+    let mut i = 0;
+    while i < line.len() {
+        let b = bytes[i];
+        if b == b'#' || (b == b'/' && bytes.get(i + 1) == Some(&b'/')) {
+            out.push((line[i..].to_string(), comment_attr.clone()));
+            break;
+        }
+        if b == b'"' || b == b'\'' {
+            let quote = b;
+            let start = i;
+            i += 1;
+            while i < line.len() {
+                if bytes[i] == b'\\' && i + 1 < line.len() {
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == quote {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            out.push((line[start..i].to_string(), string_attr.clone()));
+            continue;
+        }
+        if b.is_ascii_digit() {
+            let start = i;
+            while i < line.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            out.push((line[start..i].to_string(), type_attr.clone()));
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            while i < line.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
+            }
+            let ident = &line[start..i];
+            let attr = if is_code_keyword(ident) {
+                &kw
+            } else if ident.as_bytes()[0].is_ascii_uppercase() {
+                &type_attr
+            } else {
+                &plain
+            };
+            out.push((ident.to_string(), attr.clone()));
+            continue;
+        }
+        let start = i;
+        let ch_len = line[i..].chars().next().map_or(1, char::len_utf8);
+        i += ch_len;
+        while i < line.len() {
+            let nb = bytes[i];
+            if nb == b'#'
+                || nb == b'"'
+                || nb == b'\''
+                || nb.is_ascii_alphanumeric()
+                || nb == b'_'
+                || (nb == b'/' && bytes.get(i + 1) == Some(&b'/'))
+            {
+                break;
+            }
+            let next_len = line[i..].chars().next().map_or(1, char::len_utf8);
+            i += next_len;
+        }
+        out.push((line[start..i].to_string(), plain.clone()));
+    }
+    if has_newline {
+        out.push(("\n".to_string(), plain));
     }
 }
 
-fn draw_water_wave_bar(frame: &mut Canvas, accent: [u8; 3], phase: f32) {
+enum KeyCap<'a> {
+    Vec(Icon),
+    Char(&'a str),
+}
+
+fn draw_skeleton_shimmer(frame: &mut Canvas, x: i32, y: i32, content_w: u32, phase: f32) {
+    let widths = [0.92_f32, 0.78, 0.86, 0.58];
+    for (idx, frac) in widths.iter().enumerate() {
+        let wave = ((phase * 1.4 - idx as f32 * 0.65).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+        let alpha = (14.0 + wave * 18.0).round() as u8;
+        let rect = Rect {
+            x,
+            y: y + idx as i32 * 24,
+            width: ((content_w as f32 * frac).round() as u32).max(120),
+            height: 14,
+        };
+        fill_rounded_rect(frame, rect, 6.0, [242, 247, 255, alpha]);
+    }
+}
+
+fn draw_water_wave_bar(
+    frame: &mut Canvas,
+    x: f32,
+    y: f32,
+    width: f32,
+    accent: [u8; 3],
+    phase: f32,
+) {
     let travel = (phase * 0.45).sin() * 0.5 + 0.5;
     let center = (0.15 + travel * 0.70).clamp(0.15, 0.85);
     let shader = LinearGradient::new(
-        Point::from_xy(CONTENT_X as f32, 0.0),
-        Point::from_xy((CONTENT_X + CONTENT_WIDTH as i32) as f32, 0.0),
+        Point::from_xy(x, 0.0),
+        Point::from_xy(x + width, 0.0),
         vec![
             GradientStop::new(0.0, SkiaColor::TRANSPARENT),
             GradientStop::new(
@@ -1477,10 +2358,7 @@ fn draw_water_wave_bar(frame: &mut Canvas, accent: [u8; 3], phase: f32) {
         SpreadMode::Pad,
         Transform::identity(),
     );
-    if let (Some(shader), Some(rect)) = (
-        shader,
-        SkiaRect::from_xywh(CONTENT_X as f32, 2.0, CONTENT_WIDTH as f32, 2.0),
-    ) {
+    if let (Some(shader), Some(rect)) = (shader, SkiaRect::from_xywh(x, y, width, 2.0)) {
         frame.fill_rect(
             rect,
             &Paint {
@@ -1494,6 +2372,9 @@ fn draw_water_wave_bar(frame: &mut Canvas, accent: [u8; 3], phase: f32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const CONTENT_X: i32 = BX + INSET;
+    const DOCK_Y: i32 = 396;
+    const THUMB_Y: i32 = 403;
     use crate::config::Hotkeys;
     use crate::settings_ui::hit_test;
     use crate::{encode_shot, Inference, InferenceEvent};
@@ -1714,5 +2595,197 @@ mod tests {
         // Outside the 220pt tall morphed shell stays transparent while inside center renders opaque glass.
         assert_eq!(morphed.get_pixel(CANVAS_W, 600).0[3], 0);
         assert!(morphed.get_pixel(CANVAS_W, 200).0[3] > 180);
+
+        // Floating left-half mode resizes cleanly, places dark canvas inside margins, and syntax-highlights code.
+        retina.set_viewport(720, 880, true);
+        let float_img = retina
+            .render_morph_frame(
+                &PanelRenderFrame {
+                    text: "## Solution\n\n- Use a min heap.\n\n```python\nclass Solution:\n    # helper comment\n    def solve(self) -> int:\n        return 42\n```\n",
+                    shots: &shots,
+                    footer: &footer,
+                    activity: HudActivity::Done,
+                    phase: 0.0,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &settings,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: None,
+                    saved_flash: false,
+                },
+                None,
+            )
+            .expect("floating left-half frame");
+        assert_eq!(float_img.width(), 720 * 2);
+        assert_eq!(float_img.height(), 880 * 2);
+        assert!(float_img.get_pixel(100, 100).0[3] > 180);
+
+        // Top-center floating bar without notch ears: screenshots stack above bar, answer grows below.
+        let mut float_renderer =
+            PanelRenderer::with_scale(14.0, 0.88, 2.0).expect("float renderer");
+        let empty_shots = ShotBuffer::new(5).expect("empty buffer");
+        let idle_layout = float_renderer.measure_floating_layout(
+            "",
+            0,
+            false,
+            false,
+            false,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        assert_eq!(idle_layout.canvas_w, FLOAT_BAR_W as u32);
+        assert_eq!(idle_layout.canvas_h, FLOAT_BAR_H as u32);
+        assert_eq!(idle_layout.bar_y, 0);
+        assert!(idle_layout.tray.is_none());
+
+        let toast_layout = float_renderer.measure_floating_layout(
+            "",
+            0,
+            false,
+            false,
+            true,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        assert!(toast_layout.tray.is_none());
+        assert_eq!(
+            toast_layout.canvas_h,
+            (FLOAT_BAR_H + FLOAT_BAR_GAP + 30) as u32
+        );
+        let idle_img = float_renderer
+            .render_floating_premultiplied(
+                &PanelRenderFrame {
+                    text: "",
+                    shots: &empty_shots,
+                    footer: &footer,
+                    activity: HudActivity::Done,
+                    phase: 0.0,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &settings,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: None,
+                    saved_flash: false,
+                },
+                toast_layout,
+                false,
+                Some("Started over · Cleared"),
+            )
+            .expect("floating bar with toast img");
+        assert_eq!(idle_img.width(), FLOAT_BAR_W as u32 * 2);
+        assert_eq!(idle_img.height(), toast_layout.canvas_h * 2);
+
+        let shot_layout = float_renderer.measure_floating_layout(
+            "",
+            1,
+            false,
+            false,
+            false,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        assert_eq!(shot_layout.canvas_w, FLOAT_BAR_W as u32);
+        assert_eq!(shot_layout.bar_y, FLOAT_SHOTS_ROW_H);
+        assert_eq!(
+            shot_layout.canvas_h,
+            (FLOAT_SHOTS_ROW_H + FLOAT_BAR_H) as u32
+        );
+        assert!(shot_layout.tray.is_none());
+
+        let short_layout = float_renderer.measure_floating_layout(
+            "```python\ndef f(x):\n    return x\n```\n",
+            1,
+            true,
+            true,
+            false,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        let long_layout = float_renderer.measure_floating_layout(
+            "```python\ndef f(x):\n    a = x + 1\n    b = a * 2\n    c = b - 3\n    d = c + 4\n    e = d * 5\n    return e\n```\n",
+            1,
+            false,
+            true,
+            false,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        assert!(long_layout.canvas_h > short_layout.canvas_h);
+        let rendered_float = float_renderer
+            .render_floating_premultiplied(
+                &PanelRenderFrame {
+                    text: "```python\ndef f(x):\n    return x\n```\n",
+                    shots: &shots,
+                    footer: &footer,
+                    activity: HudActivity::Done,
+                    phase: 0.0,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &settings,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: None,
+                    saved_flash: false,
+                },
+                long_layout,
+                true,
+                None,
+            )
+            .expect("floating tray img");
+        assert_eq!(rendered_float.width(), long_layout.canvas_w * 2);
+        assert_eq!(rendered_float.height(), long_layout.canvas_h * 2);
+        assert_eq!(
+            rendered_float
+                .get_pixel(long_layout.canvas_w, (FLOAT_SHOT_H + 4) * 2)
+                .0[3],
+            0
+        );
+        assert_eq!(
+            rendered_float
+                .get_pixel(
+                    long_layout.canvas_w,
+                    (long_layout.bar_y as u32 + FLOAT_BAR_H as u32 + 2) * 2,
+                )
+                .0[3],
+            0
+        );
+        assert_eq!(
+            crate::floating_hit_test(
+                long_layout.canvas_w,
+                long_layout.bar_y,
+                long_layout.tray,
+                ViewMode::Solver,
+                SettingsPane::General,
+                false,
+                ((long_layout.canvas_w as i32 - FLOAT_BAR_W) / 2 + 40) as f32,
+                20.0,
+                1,
+            ),
+            Some(PanelHit::PreviewShot(0))
+        );
+        assert_eq!(
+            crate::floating_hit_test(
+                long_layout.canvas_w,
+                long_layout.bar_y,
+                long_layout.tray,
+                ViewMode::Solver,
+                SettingsPane::General,
+                false,
+                ((long_layout.canvas_w as i32 - FLOAT_BAR_W) / 2 + 40) as f32,
+                (long_layout.bar_y + 18) as f32,
+                1,
+            ),
+            Some(PanelHit::CaptureShot)
+        );
     }
 }

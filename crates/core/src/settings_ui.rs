@@ -19,8 +19,83 @@ const BX: i32 = EAR_SIZE as i32;
 const BODY_W: i32 = EXPANDED_WIDTH as i32;
 const BODY_H: i32 = EXPANDED_HEIGHT as i32;
 const SIDEBAR_W: i32 = 152;
-const DETAIL_X: i32 = BX + SIDEBAR_W + 1;
-const DETAIL_W: i32 = BODY_W - SIDEBAR_W - 1;
+
+pub const FLOAT_BAR_W: i32 = 680;
+pub const FLOAT_BAR_H: i32 = 44;
+pub const FLOAT_BAR_GAP: i32 = 10;
+pub const FLOAT_SHOT_W: u32 = 122;
+pub const FLOAT_SHOT_H: u32 = 74;
+pub const FLOAT_SHOT_GAP: i32 = 10;
+pub const FLOAT_SHOTS_ROW_H: i32 = FLOAT_SHOT_H as i32 + 14;
+pub const FLOAT_TRAY_W: i32 = 760;
+
+/// Layout frame geometry shared between notch cards and dynamic growing floating trays.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PanelBox {
+    pub bx: i32,
+    pub by: i32,
+    pub w: i32,
+    pub h: i32,
+    pub dock_y: i32,
+    pub thumb_y: i32,
+    pub footer_y: i32,
+    pub show_cta: bool,
+}
+
+impl PanelBox {
+    pub const fn notch_default() -> Self {
+        Self {
+            bx: BX,
+            by: 0,
+            w: BODY_W,
+            h: BODY_H,
+            dock_y: 396,
+            thumb_y: 403,
+            footer_y: 438,
+            show_cta: false,
+        }
+    }
+
+    pub fn floating(canvas_w: u32, canvas_h: u32) -> Self {
+        let w = (canvas_w as i32).max(320);
+        let h = (canvas_h as i32).max(320);
+        Self {
+            bx: 0,
+            by: 0,
+            w,
+            h,
+            dock_y: h - 72,
+            thumb_y: h - 65,
+            footer_y: h - 30,
+            show_cta: false,
+        }
+    }
+
+    pub fn floating_tray(bar_y: i32, canvas_w: u32, tray_h: u32) -> Self {
+        let w = (canvas_w as i32).max(520);
+        let by = bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP;
+        let h = (tray_h as i32).max(100);
+        let footer_h = 40;
+        Self {
+            bx: 0,
+            by,
+            w,
+            h,
+            dock_y: by + h - footer_h - 4,
+            thumb_y: 0,
+            footer_y: by + h - footer_h + 8,
+            show_cta: false,
+        }
+    }
+
+    fn detail_x(self) -> i32 {
+        self.bx + SIDEBAR_W + 1
+    }
+
+    fn detail_w(self) -> i32 {
+        self.w - SIDEBAR_W - 1
+    }
+}
 
 // Neutral charcoal-slate glass palette matching the reference UI.
 const SIDEBAR_BG: [u8; 3] = [20, 23, 26];
@@ -80,6 +155,7 @@ impl SettingsPane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PanelHit {
     // Top bar (Solver)
+    CaptureShot,
     Copy,
     ToggleClickThrough,
     ToggleMenu,
@@ -189,35 +265,41 @@ impl<'a> TextPainter<'a> {
     }
 }
 
-/// Draw the Dedub/Hex-style Settings workspace inside the expanded notch shell.
+/// Draw the Dedub/Hex-style Settings workspace inside the active panel bounds `pbox`.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_settings_view(
+pub fn draw_settings_view_in(
     frame: &mut Canvas,
     tp: &mut TextPainter<'_>,
+    pbox: PanelBox,
     pane: SettingsPane,
     cfg: &UiSettingsSnapshot,
     opacity_u8: u8,
     hover: Option<(f32, f32)>,
     saved_flash: bool,
 ) {
-    // Left sidebar (`sidebarBg` clipped cleanly below top bezel).
+    let bx = pbox.bx;
+    let body_w = pbox.w;
+    let body_h = pbox.h;
+    let detail_x = pbox.detail_x();
+    let detail_w = pbox.detail_w();
+
+    // Left sidebar (`sidebarBg` clipped cleanly).
     let side_rect = Rect {
-        x: BX + 1,
+        x: bx + 1,
         y: 1,
         width: (SIDEBAR_W - 1) as u32,
-        height: (BODY_H - 2) as u32,
+        height: (body_h - 2) as u32,
     };
     fill_rounded_rect(
         frame,
         side_rect,
-        20.0,
+        14.0,
         [SIDEBAR_BG[0], SIDEBAR_BG[1], SIDEBAR_BG[2], opacity_u8],
     );
-    // Square off top/right corners of sidebar inside notch shell.
     fill_rounded_rect(
         frame,
         Rect {
-            x: BX + 1,
+            x: bx + 1,
             y: 1,
             width: (SIDEBAR_W - 1) as u32,
             height: 44,
@@ -228,8 +310,8 @@ pub fn draw_settings_view(
     fill_rounded_rect(
         frame,
         Rect {
-            x: BX + SIDEBAR_W - 22,
-            y: BODY_H - 24,
+            x: bx + SIDEBAR_W - 22,
+            y: body_h - 24,
             width: 22,
             height: 22,
         },
@@ -241,12 +323,12 @@ pub fn draw_settings_view(
     fill_rounded_rect(
         frame,
         Rect {
-            x: DETAIL_X,
+            x: detail_x,
             y: 1,
-            width: (DETAIL_W - 1) as u32,
-            height: (BODY_H - 2) as u32,
+            width: (detail_w - 1) as u32,
+            height: (body_h - 2) as u32,
         },
-        20.0,
+        14.0,
         [CANVAS_BG[0], CANVAS_BG[1], CANVAS_BG[2], opacity_u8],
     );
 
@@ -254,17 +336,16 @@ pub fn draw_settings_view(
     fill_rounded_rect(
         frame,
         Rect {
-            x: BX + SIDEBAR_W,
+            x: bx + SIDEBAR_W,
             y: 1,
             width: 1,
-            height: (BODY_H - 2) as u32,
+            height: (body_h - 2) as u32,
         },
         0.0,
         CARD_BORDER,
     );
 
-    // Sidebar title (below hardware notch area at y=44) + Back button at y=10 left wing.
-    let back_rect = settings_back_rect();
+    let back_rect = settings_back_rect(pbox);
     let back_hov = contains(back_rect, hover);
     fill_rounded_rect(
         frame,
@@ -299,8 +380,7 @@ pub fn draw_settings_view(
         Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
 
-    // Close/Hide button on top-right wing of Settings header too.
-    let hide_rect = settings_hide_rect();
+    let hide_rect = settings_hide_rect(pbox);
     let hide_hov = contains(hide_rect, hover);
     fill_rounded_rect(
         frame,
@@ -322,9 +402,8 @@ pub fn draw_settings_view(
         [255, 255, 255, 195],
     );
 
-    // Sidebar navigation items (y=52..).
     for (idx, item) in SettingsPane::ALL.iter().enumerate() {
-        let rect = sidebar_tab_rect(idx);
+        let rect = sidebar_tab_rect(pbox, idx);
         let selected = *item == pane;
         let hovered = contains(rect, hover);
         if selected {
@@ -368,24 +447,23 @@ pub fn draw_settings_view(
         );
     }
 
-    // Sidebar footer version tag.
+    let _ = body_w;
     tp.draw(
         frame,
         "lens 0.1.0",
         10.5,
         Weight::MEDIUM,
         Rect {
-            x: BX + 16,
-            y: BODY_H - 26,
+            x: bx + 16,
+            y: body_h - 26,
             width: 110,
             height: 14,
         },
         Color::rgba(143, 143, 153, 170),
     );
 
-    // Detail pane header (y=48, safely below notch!).
-    let pad_x = DETAIL_X + 20;
-    let content_w = (DETAIL_W - 40) as u32;
+    let pad_x = detail_x + 20;
+    let content_w = (detail_w - 40) as u32;
     tp.draw(
         frame,
         pane.title(),
@@ -816,10 +894,11 @@ fn draw_privacy_pane(
     );
 }
 
-/// Draw Sizzie's frosted-glass Morph Menu anchored top-right inside the expanded notch card.
-pub fn draw_morph_menu(
+/// Draw Sizzie's frosted-glass Morph Menu anchored above the bottom bar inside `pbox`.
+pub fn draw_morph_menu_in(
     frame: &mut Canvas,
     tp: &mut TextPainter<'_>,
+    pbox: PanelBox,
     cfg: &UiSettingsSnapshot,
     reveal: f32,
     hover: Option<(f32, f32)>,
@@ -828,7 +907,7 @@ pub fn draw_morph_menu(
     if reveal < 0.03 {
         return;
     }
-    let menu = morph_menu_rect();
+    let menu = morph_menu_rect(pbox);
     let y_shift = ((1.0 - reveal) * -8.0).round() as i32;
     let card = Rect {
         x: menu.x,
@@ -913,7 +992,7 @@ pub fn draw_morph_menu(
     ];
 
     for (idx, (name, badge, active, danger)) in rows.iter().enumerate() {
-        let r = morph_row_rect(idx, y_shift);
+        let r = morph_row_rect(pbox, idx, y_shift);
         if idx == 4 || idx == 5 {
             draw_hairline(
                 frame,
@@ -1004,8 +1083,19 @@ pub fn hit_test(
     x: f32,
     y: f32,
 ) -> Option<PanelHit> {
+    hit_test_in(PanelBox::notch_default(), view_mode, pane, menu_open, x, y)
+}
+
+pub fn hit_test_in(
+    pbox: PanelBox,
+    view_mode: ViewMode,
+    pane: SettingsPane,
+    menu_open: bool,
+    x: f32,
+    y: f32,
+) -> Option<PanelHit> {
     if menu_open {
-        let menu = morph_menu_rect();
+        let menu = morph_menu_rect(pbox);
         if in_rect(menu, x, y) {
             let hits = [
                 PanelHit::MenuMock,
@@ -1016,7 +1106,7 @@ pub fn hit_test(
                 PanelHit::MenuQuit,
             ];
             for (idx, hit) in hits.iter().enumerate() {
-                if in_rect(morph_row_rect(idx, 0), x, y) {
+                if in_rect(morph_row_rect(pbox, idx, 0), x, y) {
                     return Some(*hit);
                 }
             }
@@ -1027,19 +1117,19 @@ pub fn hit_test(
 
     match view_mode {
         ViewMode::Settings => {
-            if in_rect(settings_back_rect(), x, y) {
+            if in_rect(settings_back_rect(pbox), x, y) {
                 return Some(PanelHit::BackToSolver);
             }
-            if in_rect(settings_hide_rect(), x, y) {
+            if in_rect(settings_hide_rect(pbox), x, y) {
                 return Some(PanelHit::Hide);
             }
             for (idx, tab) in SettingsPane::ALL.iter().enumerate() {
-                if in_rect(sidebar_tab_rect(idx), x, y) {
+                if in_rect(sidebar_tab_rect(pbox, idx), x, y) {
                     return Some(PanelHit::SettingsTab(*tab));
                 }
             }
-            let px = DETAIL_X + 20;
-            let pw = (DETAIL_W - 40) as u32;
+            let px = pbox.detail_x() + 20;
+            let pw = (pbox.detail_w() - 40) as u32;
             match pane {
                 SettingsPane::General => {
                     let y0 = 104;
@@ -1159,12 +1249,12 @@ pub fn hit_test(
             None
         }
         ViewMode::Solver => {
-            for (hit, rect) in solver_header_buttons() {
+            for (hit, rect) in solver_header_buttons_in(pbox) {
                 if in_rect(rect, x, y) {
                     return Some(hit);
                 }
             }
-            for (hit, rect) in solver_bottom_buttons() {
+            for (hit, rect) in solver_bottom_buttons_in(pbox) {
                 if in_rect(rect, x, y) {
                     return Some(hit);
                 }
@@ -1174,8 +1264,8 @@ pub fn hit_test(
     }
 }
 
-pub fn solver_header_buttons() -> [(PanelHit, Rect); 3] {
-    let right_edge = BX + BODY_W - 16;
+pub fn solver_header_buttons_in(pbox: PanelBox) -> [(PanelHit, Rect); 3] {
+    let right_edge = pbox.bx + pbox.w - 16;
     [
         (
             PanelHit::Collapse,
@@ -1209,11 +1299,15 @@ pub fn solver_header_buttons() -> [(PanelHit, Rect); 3] {
 
 /// Hit-test dynamic shot thumbnails and their per-shot delete badges in the bottom dock.
 pub fn thumbnail_hit(x: f32, y: f32, shot_count: usize) -> Option<PanelHit> {
-    let thumb_y = 403;
+    thumbnail_hit_in(PanelBox::notch_default(), x, y, shot_count)
+}
+
+pub fn thumbnail_hit_in(pbox: PanelBox, x: f32, y: f32, shot_count: usize) -> Option<PanelHit> {
+    let thumb_y = pbox.thumb_y;
     let thumb_w = 42;
     let thumb_h = 28;
     for index in 0..shot_count.min(10) {
-        let tx = BX + 18 + index as i32 * (thumb_w + 6);
+        let tx = pbox.bx + 18 + index as i32 * (thumb_w + 6);
         let del = Rect {
             x: tx + 27,
             y: thumb_y - 1,
@@ -1236,16 +1330,17 @@ pub fn thumbnail_hit(x: f32, y: f32, shot_count: usize) -> Option<PanelHit> {
     None
 }
 
-pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
-    let left_x = BX + 16;
-    let right_edge = BX + BODY_W - 16;
-    let mid_x = BX + BODY_W / 2;
+pub fn solver_bottom_buttons_in(pbox: PanelBox) -> [(PanelHit, Rect); 6] {
+    let left_x = pbox.bx + 16;
+    let right_edge = pbox.bx + pbox.w - 16;
+    let mid_x = pbox.bx + pbox.w / 2;
+    let y = pbox.footer_y;
     [
         (
             PanelHit::Hide,
             Rect {
                 x: left_x,
-                y: 438,
+                y,
                 width: 24,
                 height: 24,
             },
@@ -1254,7 +1349,7 @@ pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
             PanelHit::NewSession,
             Rect {
                 x: mid_x - 62,
-                y: 438,
+                y,
                 width: 26,
                 height: 24,
             },
@@ -1263,7 +1358,7 @@ pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
             PanelHit::ToggleClickThrough,
             Rect {
                 x: mid_x - 32,
-                y: 438,
+                y,
                 width: 26,
                 height: 24,
             },
@@ -1272,7 +1367,7 @@ pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
             PanelHit::ToggleMenu,
             Rect {
                 x: mid_x - 2,
-                y: 438,
+                y,
                 width: 26,
                 height: 24,
             },
@@ -1281,7 +1376,7 @@ pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
             PanelHit::OpenSettings,
             Rect {
                 x: mid_x + 36,
-                y: 438,
+                y,
                 width: 26,
                 height: 24,
             },
@@ -1290,7 +1385,7 @@ pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
             PanelHit::Copy,
             Rect {
                 x: right_edge - 108,
-                y: 438,
+                y,
                 width: 108,
                 height: 24,
             },
@@ -1298,44 +1393,238 @@ pub fn solver_bottom_buttons() -> [(PanelHit, Rect); 6] {
     ]
 }
 
-fn settings_back_rect() -> Rect {
+/// Top-center floating bar bounds horizontally centered at `bar_y`.
+pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
+    let w = FLOAT_BAR_W.min(canvas_w as i32);
+    let x = ((canvas_w as i32 - w) / 2).max(0);
     Rect {
-        x: BX + 16,
+        x,
+        y: bar_y,
+        width: w as u32,
+        height: FLOAT_BAR_H as u32,
+    }
+}
+
+/// Clickable controls inside the spacious top floating bar (`Capture`, `Start over`, `Solve`, `Settings`).
+pub fn floating_bar_buttons(canvas_w: u32, bar_y: i32) -> [(PanelHit, Rect); 4] {
+    let bar = floating_bar_rect(canvas_w, bar_y);
+    let x0 = bar.x;
+    let y = bar.y + 6;
+    [
+        (
+            PanelHit::CaptureShot,
+            Rect {
+                x: x0 + 18,
+                y,
+                width: 248,
+                height: 32,
+            },
+        ),
+        (
+            PanelHit::NewSession,
+            Rect {
+                x: x0 + 292,
+                y,
+                width: 152,
+                height: 32,
+            },
+        ),
+        (
+            PanelHit::SendNow,
+            Rect {
+                x: x0 + 470,
+                y,
+                width: 132,
+                height: 32,
+            },
+        ),
+        (
+            PanelHit::OpenSettings,
+            Rect {
+                x: x0 + bar.width as i32 - 50,
+                y: bar.y + 7,
+                width: 32,
+                height: 30,
+            },
+        ),
+    ]
+}
+
+/// Hit-test screenshot thumbnails stacked horizontally above the floating bar.
+pub fn floating_above_thumb_hit(
+    canvas_w: u32,
+    x: f32,
+    y: f32,
+    shot_count: usize,
+) -> Option<PanelHit> {
+    if y < 0.0 || y > FLOAT_SHOT_H as f32 {
+        return None;
+    }
+    let bar_x = floating_bar_rect(canvas_w, 0).x;
+    let visible = shot_count.min(5);
+    let start_index = shot_count.saturating_sub(visible);
+    for slot in 0..visible {
+        let index = start_index + slot;
+        let tx = bar_x + slot as i32 * (FLOAT_SHOT_W as i32 + FLOAT_SHOT_GAP);
+        let del = Rect {
+            x: tx + FLOAT_SHOT_W as i32 - 20,
+            y: 4,
+            width: 16,
+            height: 16,
+        };
+        if in_rect(del, x, y) {
+            return Some(PanelHit::DeleteShot(index));
+        }
+        let tile = Rect {
+            x: tx,
+            y: 0,
+            width: FLOAT_SHOT_W,
+            height: FLOAT_SHOT_H,
+        };
+        if in_rect(tile, x, y) {
+            return Some(PanelHit::PreviewShot(index));
+        }
+    }
+    None
+}
+
+/// Minimal controls at the bottom of the growing answer tray below the floating bar.
+pub fn floating_tray_buttons(pbox: PanelBox) -> Vec<(PanelHit, Rect)> {
+    let y = pbox.footer_y;
+    let right_edge = pbox.bx + pbox.w - 24;
+    vec![
+        (
+            PanelHit::ToggleClickThrough,
+            Rect {
+                x: pbox.bx + 24,
+                y,
+                width: 26,
+                height: 24,
+            },
+        ),
+        (
+            PanelHit::ToggleMenu,
+            Rect {
+                x: pbox.bx + 56,
+                y,
+                width: 26,
+                height: 24,
+            },
+        ),
+        (
+            PanelHit::Hide,
+            Rect {
+                x: pbox.bx + 88,
+                y,
+                width: 26,
+                height: 24,
+            },
+        ),
+        (
+            PanelHit::Copy,
+            Rect {
+                x: right_edge - 134,
+                y,
+                width: 134,
+                height: 24,
+            },
+        ),
+    ]
+}
+
+/// Hit-test unified floating bar, screenshots stacked above it, and dynamic tray below it.
+#[allow(clippy::too_many_arguments)]
+pub fn floating_hit_test(
+    canvas_w: u32,
+    bar_y: i32,
+    tray: Option<PanelBox>,
+    view_mode: ViewMode,
+    pane: SettingsPane,
+    menu_open: bool,
+    x: f32,
+    y: f32,
+    shot_count: usize,
+) -> Option<PanelHit> {
+    if menu_open {
+        if let Some(pbox) = tray {
+            return hit_test_in(pbox, view_mode, pane, true, x, y);
+        }
+    }
+    if shot_count > 0 && bar_y > 0 {
+        if let Some(hit) = floating_above_thumb_hit(canvas_w, x, y, shot_count) {
+            return Some(hit);
+        }
+    }
+    for (hit, rect) in floating_bar_buttons(canvas_w, bar_y) {
+        if in_rect(rect, x, y) {
+            return Some(hit);
+        }
+    }
+    let pbox = tray?;
+    if y < pbox.by as f32 {
+        return None;
+    }
+    if view_mode == ViewMode::Settings {
+        let local_box = PanelBox {
+            bx: pbox.bx,
+            by: 0,
+            ..pbox
+        };
+        return hit_test_in(
+            local_box,
+            ViewMode::Settings,
+            pane,
+            false,
+            x,
+            y - pbox.by as f32,
+        );
+    }
+    for (hit, rect) in floating_tray_buttons(pbox) {
+        if in_rect(rect, x, y) {
+            return Some(hit);
+        }
+    }
+    None
+}
+
+fn settings_back_rect(pbox: PanelBox) -> Rect {
+    Rect {
+        x: pbox.bx + 16,
         y: 8,
         width: 76,
         height: 26,
     }
 }
 
-fn settings_hide_rect() -> Rect {
+fn settings_hide_rect(pbox: PanelBox) -> Rect {
     Rect {
-        x: BX + BODY_W - 44,
+        x: pbox.bx + pbox.w - 44,
         y: 8,
         width: 26,
         height: 26,
     }
 }
 
-fn sidebar_tab_rect(idx: usize) -> Rect {
+fn sidebar_tab_rect(pbox: PanelBox, idx: usize) -> Rect {
     Rect {
-        x: BX + 10,
+        x: pbox.bx + 10,
         y: 52 + idx as i32 * 36,
         width: (SIDEBAR_W - 20) as u32,
         height: 30,
     }
 }
 
-fn morph_menu_rect() -> Rect {
+fn morph_menu_rect(pbox: PanelBox) -> Rect {
     Rect {
-        x: BX + BODY_W / 2 - 110,
-        y: 232,
+        x: pbox.bx + pbox.w / 2 - 110,
+        y: pbox.footer_y - 206,
         width: 220,
         height: 196,
     }
 }
 
-fn morph_row_rect(idx: usize, y_shift: i32) -> Rect {
-    let menu = morph_menu_rect();
+fn morph_row_rect(pbox: PanelBox, idx: usize, y_shift: i32) -> Rect {
+    let menu = morph_menu_rect(pbox);
     let extra_gap = if idx >= 4 { 4 } else { 0 } + if idx >= 5 { 4 } else { 0 };
     Rect {
         x: menu.x + 6,
