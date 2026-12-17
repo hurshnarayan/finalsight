@@ -32,6 +32,13 @@ pub enum Icon {
     ChevronRight,
     Trash,
     Maximize,
+    Settings,
+    KeyCtrl,
+    KeyShift,
+    KeyOption,
+    KeyCommand,
+    KeyReturn,
+    KeySpace,
 }
 
 /// Draw `icon` into `frame` at top-left `(x, y)` scaled to `size` pt with `rgba` stroke color.
@@ -272,6 +279,64 @@ pub fn draw_icon(frame: &mut Canvas, icon: Icon, x: f32, y: f32, size: f32, rgba
             path.line_to(4.0, 15.0);
             path.move_to(4.0, 20.0);
             path.line_to(10.5, 13.5);
+        }
+        Icon::Settings => {
+            add_circle(&mut path, 12.0, 12.0, 3.0);
+            add_circle(&mut path, 12.0, 12.0, 6.4);
+            for step in 0..8 {
+                let angle = (step as f32) * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = angle.sin_cos();
+                path.move_to(12.0 + cos * 6.4, 12.0 + sin * 6.4);
+                path.line_to(12.0 + cos * 9.0, 12.0 + sin * 9.0);
+            }
+        }
+        Icon::KeyCtrl => {
+            path.move_to(5.5, 14.5);
+            path.line_to(12.0, 7.5);
+            path.line_to(18.5, 14.5);
+        }
+        Icon::KeyShift => {
+            path.move_to(12.0, 4.5);
+            path.line_to(4.5, 12.5);
+            path.line_to(9.0, 12.5);
+            path.line_to(9.0, 19.5);
+            path.line_to(15.0, 19.5);
+            path.line_to(15.0, 12.5);
+            path.line_to(19.5, 12.5);
+            path.close();
+        }
+        Icon::KeyOption => {
+            path.move_to(4.0, 7.5);
+            path.line_to(9.0, 7.5);
+            path.line_to(15.5, 17.0);
+            path.line_to(20.0, 17.0);
+            path.move_to(14.0, 7.5);
+            path.line_to(20.0, 7.5);
+        }
+        Icon::KeyCommand => {
+            path.move_to(9.0, 9.0);
+            path.line_to(15.0, 9.0);
+            path.line_to(15.0, 15.0);
+            path.line_to(9.0, 15.0);
+            path.close();
+            add_circle(&mut path, 6.75, 6.75, 2.25);
+            add_circle(&mut path, 17.25, 6.75, 2.25);
+            add_circle(&mut path, 17.25, 17.25, 2.25);
+            add_circle(&mut path, 6.75, 17.25, 2.25);
+        }
+        Icon::KeyReturn => {
+            path.move_to(18.5, 6.0);
+            path.line_to(18.5, 14.0);
+            path.line_to(6.0, 14.0);
+            path.move_to(10.0, 10.0);
+            path.line_to(6.0, 14.0);
+            path.line_to(10.0, 18.0);
+        }
+        Icon::KeySpace => {
+            path.move_to(4.5, 13.0);
+            path.line_to(4.5, 17.5);
+            path.line_to(19.5, 17.5);
+            path.line_to(19.5, 13.0);
         }
     }
 

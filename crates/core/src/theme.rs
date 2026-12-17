@@ -2,8 +2,8 @@
 
 use cosmic_text::{Buffer, Color, Family, FontSystem, Metrics, SwashCache};
 use tiny_skia::{
-    FillRule, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint, PixmapRef, Rect as SkiaRect,
-    Stroke, Transform,
+    Color as SkiaColor, FillRule, GradientStop, LinearGradient, Mask, Paint, Path, PathBuilder,
+    Pixmap, PixmapPaint, PixmapRef, Point, Rect as SkiaRect, SpreadMode, Stroke, Transform,
 };
 
 use crate::Rect;
@@ -81,6 +81,10 @@ impl Canvas {
         self.pixmap.fill_rect(rect, paint, self.transform(), None);
     }
 
+    pub(crate) fn pixmap_ref(&self) -> PixmapRef<'_> {
+        self.pixmap.as_ref()
+    }
+
     pub fn draw_pixmap_at(&mut self, x: f32, y: f32, pixmap: PixmapRef<'_>) {
         self.pixmap.draw_pixmap(
             (x * self.scale).round() as i32,
@@ -146,20 +150,17 @@ pub fn set_scaled_size(
     );
 }
 
-/// Smoked charcoal-slate glass palette inspired by the reference UI.
-pub const GLASS_TINT: [u8; 3] = [24, 28, 31];
-pub const HEADER_BAND_TINT: [u8; 3] = [60, 66, 70];
-pub const FOOTER_BAND_TINT: [u8; 3] = [20, 23, 26];
-pub const CARD_SURFACE: [u8; 4] = [16, 19, 23, 240];
-pub const CARD_HEADER: [u8; 4] = [36, 43, 49, 248];
-pub const CARD_BORDER: [u8; 4] = [255, 255, 255, 44];
-pub const KEYCAP_SURFACE: [u8; 4] = [48, 54, 59, 245];
-pub const THUMB_BG: [u8; 4] = [32, 36, 40, 235];
+/// Hex `glass.rs` smoked obsidian glass palette (`tint: [0.098, 0.098, 0.110]`).
+pub const GLASS_TINT: [u8; 3] = [25, 25, 28];
+pub const HEX_GLASS_CHIP: [u8; 4] = [242, 247, 255, 23];
+pub const HEX_GLASS_DIVIDER: [u8; 4] = [242, 247, 255, 20];
+pub const CARD_BORDER: [u8; 4] = [242, 247, 255, 32];
+pub const KEYCAP_SURFACE: [u8; 4] = [242, 247, 255, 23];
+pub const THUMB_BG: [u8; 4] = [25, 25, 28, 224];
 
-/// Primary, muted, and faint inks.
+/// Primary, muted, and code inks.
 pub const INK_PRIMARY: [u8; 3] = [244, 246, 248];
 pub const INK_SECONDARY: [u8; 3] = [174, 182, 188];
-pub const INK_FAINT: [u8; 3] = [132, 140, 146];
 pub const INK_CODE: [u8; 3] = [234, 244, 252];
 
 /// Calm stealth slate & water accents.
@@ -223,6 +224,102 @@ pub fn fill_rounded_rect(frame: &mut Canvas, rect: Rect, radius: f32, rgba: [u8;
     paint.set_color_rgba8(rgba[0], rgba[1], rgba[2], rgba[3]);
     paint.anti_alias = true;
     frame.fill_path(&path, &paint);
+}
+
+/// Render Hex's `glass.rs` smoked obsidian shell: calm translucent body + 0.5pt cool-white top rim + 0.5pt dark seal.
+pub fn draw_hex_glass_shell(
+    frame: &mut Canvas,
+    rect: Rect,
+    radius: f32,
+    body_alpha: u8,
+    accent: Option<[u8; 3]>,
+) -> Option<Path> {
+    let shell = rect_path(rect, radius)?;
+    let mut fill = Paint::default();
+    fill.set_color_rgba8(GLASS_TINT[0], GLASS_TINT[1], GLASS_TINT[2], body_alpha);
+    fill.anti_alias = true;
+    frame.fill_path(&shell, &fill);
+
+    // 0.5pt dark hairline seal just around the edge so glass reads cleanly against white web pages.
+    if let Some(seal_path) = inset_rect_path(rect, radius, -0.25) {
+        let mut seal_paint = Paint::default();
+        seal_paint.set_color_rgba8(0, 0, 0, 108);
+        seal_paint.anti_alias = true;
+        frame.stroke_path(
+            &seal_path,
+            &seal_paint,
+            &Stroke {
+                width: 0.5,
+                ..Stroke::default()
+            },
+        );
+    }
+
+    // 0.5pt interior cool-white rim fading smoothly from top to bottom (0.38 -> 0.045 alpha).
+    if let Some(rim_path) = inset_rect_path(rect, radius, 0.25) {
+        let top_c = accent.unwrap_or([242, 247, 255]);
+        let top_a = if accent.is_some() { 112 } else { 96 };
+        let y0 = rect.y as f32;
+        let y1 = y0 + rect.height as f32;
+        if let Some(rim_shader) = LinearGradient::new(
+            Point::from_xy(0.0, y0),
+            Point::from_xy(0.0, y1),
+            vec![
+                GradientStop::new(
+                    0.0,
+                    SkiaColor::from_rgba8(top_c[0], top_c[1], top_c[2], top_a),
+                ),
+                GradientStop::new(0.35, SkiaColor::from_rgba8(242, 247, 255, 24)),
+                GradientStop::new(1.0, SkiaColor::from_rgba8(242, 247, 255, 11)),
+            ],
+            SpreadMode::Pad,
+            Transform::identity(),
+        ) {
+            let rim_paint = Paint {
+                shader: rim_shader,
+                anti_alias: true,
+                ..Paint::default()
+            };
+            frame.stroke_path(
+                &rim_path,
+                &rim_paint,
+                &Stroke {
+                    width: 0.55,
+                    ..Stroke::default()
+                },
+            );
+        }
+    }
+
+    Some(shell)
+}
+
+fn inset_rect_path(rect: Rect, radius: f32, inset: f32) -> Option<Path> {
+    let l = rect.x as f32 + inset;
+    let t = rect.y as f32 + inset;
+    let w = (rect.width as f32 - inset * 2.0).max(1.0);
+    let h = (rect.height as f32 - inset * 2.0).max(1.0);
+    let r = (radius - inset).clamp(0.0, w.min(h) * 0.5);
+    let mut path = PathBuilder::new();
+    path.move_to(l + r, t);
+    path.line_to(l + w - r, t);
+    if r > 0.0 {
+        path.quad_to(l + w, t, l + w, t + r);
+    }
+    path.line_to(l + w, t + h - r);
+    if r > 0.0 {
+        path.quad_to(l + w, t + h, l + w - r, t + h);
+    }
+    path.line_to(l + r, t + h);
+    if r > 0.0 {
+        path.quad_to(l, t + h, l, t + h - r);
+    }
+    path.line_to(l, t + r);
+    if r > 0.0 {
+        path.quad_to(l, t, l + r, t);
+    }
+    path.close();
+    path.finish()
 }
 
 pub fn stroke_rounded_rect(frame: &mut Canvas, rect: Rect, radius: f32, width: f32, rgba: [u8; 4]) {

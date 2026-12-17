@@ -857,9 +857,9 @@ pub(crate) fn draw_notch_shell(
         Point::from_xy(0.0, by),
         Point::from_xy(0.0, by + h),
         vec![
-            GradientStop::new(0.0, SkiaColor::from_rgba8(240, 245, 255, 68)),
-            GradientStop::new(0.45, SkiaColor::from_rgba8(240, 245, 255, 24)),
-            GradientStop::new(1.0, SkiaColor::from_rgba8(240, 245, 255, 16)),
+            GradientStop::new(0.0, SkiaColor::from_rgba8(167, 139, 250, 96)),
+            GradientStop::new(0.45, SkiaColor::from_rgba8(132, 198, 214, 42)),
+            GradientStop::new(1.0, SkiaColor::from_rgba8(167, 139, 250, 28)),
         ],
         SpreadMode::Pad,
         Transform::identity(),
