@@ -159,6 +159,44 @@ impl MacOverlay {
         self.show_at_notch_inner(content, scale, alpha, true)
     }
 
+    pub fn set_alpha(&self, alpha: f64) {
+        self.panel.setAlphaValue(alpha.clamp(0.0, 1.0));
+    }
+
+    pub fn show_top_center_premultiplied(
+        &mut self,
+        content: &RgbaImage,
+        scale: f64,
+        alpha: f64,
+        bar_y_in_canvas: f64,
+    ) -> Result<()> {
+        let size = upload_rgba_to_view_scaled(&self.view, content, scale, true)?;
+        let screen = cursor_screen(self.main)?;
+        let center_x = screen.visible.origin.x + screen.visible.size.width * 0.5;
+        let visible_top = screen.visible.origin.y + screen.visible.size.height;
+        let bar_screen_top = visible_top - 96.0;
+        let rect = NSRect::new(
+            NSPoint::new(
+                center_x - size.width * 0.5,
+                bar_screen_top + bar_y_in_canvas - size.height,
+            ),
+            size,
+        );
+        self.panel.setAlphaValue(alpha.clamp(0.0, 1.0));
+        if !self
+            .last_frame
+            .is_some_and(|prev| approx_eq_rect(prev, rect))
+        {
+            self.panel.setFrame_display(rect, false);
+            self.last_frame = Some(rect);
+        }
+        if !self.ordered_front {
+            self.panel.orderFrontRegardless();
+            self.ordered_front = true;
+        }
+        Ok(())
+    }
+
     fn show_at_notch_inner(
         &mut self,
         content: &RgbaImage,
