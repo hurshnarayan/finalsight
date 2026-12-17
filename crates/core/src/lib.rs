@@ -29,9 +29,10 @@ pub use preview::{preview_hit_test, PreviewHit, PreviewRenderer};
 pub use render::{FloatingLayout, FooterStatus, PanelRenderFrame, PanelRenderer};
 pub use settings_ui::{
     floating_above_thumb_hit, floating_bar_buttons, floating_bar_rect, floating_hit_test,
-    floating_tray_buttons, hit_test, hit_test_in, thumbnail_hit, thumbnail_hit_in, PanelBox,
-    PanelHit, SettingsPane, UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W,
-    FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W,
+    floating_tray_buttons, hit_test, hit_test_in, settings_window_hit_test, thumbnail_hit,
+    thumbnail_hit_in, PanelBox, PanelHit, SettingsPane, UiSettingsSnapshot, ViewMode,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W, FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP, FLOAT_SHOT_H,
+    FLOAT_SHOT_W, FLOAT_TRAY_W, SETTINGS_WIN_H, SETTINGS_WIN_W,
 };
 pub use shots::{AppendShot, ShotBuffer};
 pub use traits::{Capture, MonitorId, Overlay, Rect};

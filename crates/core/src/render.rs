@@ -20,7 +20,7 @@ use crate::settings_ui::{
     floating_tray_buttons, hover_in, solver_bottom_buttons_in, solver_header_buttons_in,
     solver_top_pill_tint, water_chip_tint, PanelBox, PanelHit, SettingsPane, TextPainter,
     UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W, FLOAT_SHOTS_ROW_H,
-    FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W,
+    FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W, SETTINGS_WIN_H, SETTINGS_WIN_W,
 };
 use crate::swirl::draw_static_dot_grid;
 use crate::theme::{
@@ -36,7 +36,7 @@ const BODY_W: u32 = EXPANDED_WIDTH as u32;
 const BODY_H: u32 = EXPANDED_HEIGHT as u32;
 const CANVAS_W: u32 = BODY_W + (EAR_SIZE as u32) * 2;
 const CANVAS_H: u32 = BODY_H + 2;
-const FLOAT_TRAY_INSET: i32 = 28;
+const FLOAT_TRAY_INSET: i32 = 24;
 const FLOAT_TRAY_HEADER_H: i32 = 34;
 const INSET: i32 = 18;
 const CONTENT_WIDTH: u32 = BODY_W - INSET as u32 * 2;
@@ -261,9 +261,9 @@ impl PanelRenderer {
         if !delta.is_finite() {
             return false;
         }
+        let max_step = (self.canvas_h as f32).max(BODY_H as f32);
         let old = self.body.scroll();
         let mut scroll = old;
-        let max_step = (self.canvas_h as f32).max(BODY_H as f32);
         scroll.vertical += delta.clamp(-max_step, max_step) * self.scale;
         self.body.set_scroll(scroll);
         self.body.shape_until_scroll(&mut self.font, false);
@@ -294,10 +294,10 @@ impl PanelRenderer {
             .into_premultiplied_image("Invalid overlay frame")
     }
 
-    fn measured_body_height_pt(&self) -> f32 {
-        self.body
+    fn measured_buffer_height_pt(buffer: &Buffer, scale: f32) -> f32 {
+        buffer
             .layout_runs()
-            .map(|r| (r.line_top + r.line_height) / self.scale)
+            .map(|r| (r.line_top + r.line_height) / scale)
             .fold(0.0_f32, f32::max)
     }
 
@@ -338,7 +338,7 @@ impl PanelRenderer {
             };
         }
         let tray_h = if processing && !has_answer && text_is_waiting_stub(text) {
-            196
+            374.min(max_tray_h)
         } else {
             let content_w = (canvas_w - FLOAT_TRAY_INSET as u32 * 2).max(280);
             let body_max_h = max_tray_h
@@ -354,7 +354,8 @@ impl PanelRenderer {
             if text != self.text {
                 self.relayout_text(text);
             }
-            let measured = (self.measured_body_height_pt().ceil() as u32).max(48);
+            let measured =
+                (Self::measured_buffer_height_pt(&self.body, self.scale).ceil() as u32).max(48);
             (18 + FLOAT_TRAY_HEADER_H as u32 + measured + 52).clamp(136, max_tray_h)
         };
         FloatingLayout {
@@ -402,6 +403,36 @@ impl PanelRenderer {
         }
 
         frame.into_premultiplied_image("Invalid floating overlay frame")
+    }
+
+    /// Render dedicated borderless nonactivating Hex-glass Settings window (`SETTINGS_WIN_W x SETTINGS_WIN_H`).
+    pub fn render_settings_window_premultiplied(
+        &mut self,
+        pane: SettingsPane,
+        settings: &UiSettingsSnapshot,
+        hover: Option<(f32, f32)>,
+        saved_flash: bool,
+    ) -> Result<RgbaImage> {
+        let mut frame = Canvas::new(SETTINGS_WIN_W, SETTINGS_WIN_H, self.scale)
+            .ok_or_else(|| Error::new("Could not allocate settings window frame"))?;
+        let mut tp = TextPainter {
+            font: &mut self.font,
+            glyphs: &mut self.glyphs,
+            label: &mut self.label,
+            sans: self.sans,
+            scale: self.scale,
+        };
+        draw_settings_view_in(
+            &mut frame,
+            &mut tp,
+            PanelBox::settings_window(),
+            pane,
+            settings,
+            self.opacity.max(228),
+            hover,
+            saved_flash,
+        );
+        frame.into_premultiplied_image("Invalid settings window frame")
     }
 
     fn draw_above_thumbnails(
@@ -506,6 +537,8 @@ impl PanelRenderer {
 
         let shot_count = spec.shots.shots().len();
         let has_content = shot_count > 0 || !spec.text.is_empty();
+        let has_answer = !spec.text.is_empty() && !text_is_waiting_stub(spec.text);
+        let processing = spec.activity.is_processing();
 
         for (hit, rect) in floating_bar_buttons(canvas_w, bar_y) {
             let hovered = hover_in(rect, spec.hover);
@@ -514,10 +547,16 @@ impl PanelRenderer {
                     if hovered {
                         fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
                     }
-                    let shot_label = match shot_count {
-                        0 => "Take first screenshot",
-                        1 => "Take second screenshot",
-                        _ => "Take next screenshot",
+                    let shot_label = if processing || (has_answer && shot_count > 0) {
+                        "Screenshot"
+                    } else if has_answer {
+                        "Screenshot your code"
+                    } else {
+                        match shot_count {
+                            0 => "Take first screenshot",
+                            1 => "Take second screenshot",
+                            _ => "Take next screenshot",
+                        }
                     };
                     self.draw_sized_label(
                         frame,
@@ -580,8 +619,13 @@ impl PanelRenderer {
                     if hovered {
                         fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
                     }
-                    let processing = spec.activity.is_processing();
-                    let label = if processing { "Solving" } else { "Solve" };
+                    let label = if processing {
+                        "Solving"
+                    } else if has_answer {
+                        "Debug"
+                    } else {
+                        "Solve"
+                    };
                     let ink = if processing {
                         Color::rgb(WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2])
                     } else if shot_count > 0 || hovered {
@@ -728,9 +772,10 @@ impl PanelRenderer {
         message: &str,
         activity: HudActivity,
     ) {
-        let w = 228_u32.min(canvas_w);
+        let bar = floating_bar_rect(canvas_w, bar_y);
+        let w = 228_u32.min(bar.width);
         let h = 30_u32;
-        let x = ((canvas_w as i32 - w as i32) / 2).max(0);
+        let x = bar.x + ((bar.width as i32 - w as i32) / 2).max(0);
         let y = bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP;
         let toast_rect = Rect {
             x,
@@ -842,7 +887,7 @@ impl PanelRenderer {
             spec.activity.is_processing() && !has_answer && text_is_waiting_stub(spec.text);
 
         let header_title = if show_wait || spec.activity.is_processing() {
-            "Analyzing Problem  (Trackpad or ^⌥HJKL to scroll)"
+            "Analyzing Problem (^⌥JK scroll)"
         } else {
             "Solution"
         };
@@ -892,20 +937,19 @@ impl PanelRenderer {
 
         let body_top = pbox.by + 18 + FLOAT_TRAY_HEADER_H;
         let body_h = (pbox.dock_y - body_top - 8).max(40) as u32;
-        if spec.text != self.text {
-            set_scaled_size(
-                &mut self.body,
-                &mut self.font,
-                content_w as f32,
-                body_h as f32,
-                self.scale,
-            );
-            self.relayout_text(spec.text);
-        }
-
         if show_wait {
-            draw_skeleton_shimmer(frame, content_x, body_top + 4, content_w, spec.phase);
+            self.draw_tray_loading_cues(frame, content_x, body_top, content_w, spec.phase, accent);
         } else {
+            if spec.text != self.text {
+                set_scaled_size(
+                    &mut self.body,
+                    &mut self.font,
+                    content_w as f32,
+                    body_h as f32,
+                    self.scale,
+                );
+                self.relayout_text(spec.text);
+            }
             self.draw_body_decorations_at(frame, content_x, body_top, body_h, accent);
             draw_buffer_glyphs(
                 frame,
@@ -1648,130 +1692,114 @@ impl PanelRenderer {
         );
     }
 
+    fn draw_tray_loading_cues(
+        &mut self,
+        frame: &mut Canvas,
+        x: i32,
+        y: i32,
+        w: u32,
+        phase: f32,
+        accent: [u8; 3],
+    ) {
+        draw_skeleton_shimmer(frame, x, y + 4, w, phase, &[0.90, 0.62], 10, 16);
+
+        self.draw_sized_label(
+            frame,
+            "My Thoughts",
+            Rect {
+                x,
+                y: y + 42,
+                width: w,
+                height: 18,
+            },
+            11.5,
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+            Weight::SEMIBOLD,
+        );
+        for row in 0..2 {
+            draw_bullet_droplet(frame, x as f32 + 5.0, (y + 68 + row * 16) as f32, accent);
+        }
+        draw_skeleton_shimmer(
+            frame,
+            x + 14,
+            y + 63,
+            w.saturating_sub(14),
+            phase + 0.5,
+            &[0.86, 0.70],
+            10,
+            16,
+        );
+
+        self.draw_sized_label(
+            frame,
+            "Complexity",
+            Rect {
+                x,
+                y: y + 104,
+                width: w,
+                height: 18,
+            },
+            11.5,
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+            Weight::SEMIBOLD,
+        );
+        for row in 0..2 {
+            draw_bullet_droplet(frame, x as f32 + 5.0, (y + 130 + row * 16) as f32, accent);
+        }
+        draw_skeleton_shimmer(
+            frame,
+            x + 14,
+            y + 125,
+            w.saturating_sub(14),
+            phase + 1.0,
+            &[0.54, 0.42],
+            10,
+            16,
+        );
+
+        self.draw_sized_label(
+            frame,
+            "Solution",
+            Rect {
+                x,
+                y: y + 166,
+                width: w,
+                height: 18,
+            },
+            11.5,
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+            Weight::SEMIBOLD,
+        );
+        let code_box = Rect {
+            x,
+            y: y + 188,
+            width: w,
+            height: 112,
+        };
+        fill_rounded_rect(frame, code_box, 10.0, [10, 11, 14, 142]);
+        stroke_rounded_rect(frame, code_box, 10.0, 0.5, [255, 255, 255, 24]);
+        draw_skeleton_shimmer(
+            frame,
+            x + 14,
+            y + 202,
+            w.saturating_sub(28),
+            phase + 1.5,
+            &[0.94, 0.80, 0.68, 0.56],
+            12,
+            22,
+        );
+    }
+
     fn relayout_text(&mut self, text: &str) {
-        let scroll = self.body.scroll();
         self.text.clear();
         self.text.push_str(text);
-        self.line_kinds.clear();
-
-        let body_attr = Attrs::new()
-            .family(self.sans)
-            .weight(Weight::NORMAL)
-            .color(Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]));
-        let heading_attr = Attrs::new()
-            .family(self.sans)
-            .weight(Weight::SEMIBOLD)
-            .color(Color::rgb(255, 255, 255));
-        let bold_attr = Attrs::new()
-            .family(self.sans)
-            .weight(Weight::SEMIBOLD)
-            .color(Color::rgb(255, 255, 255));
-        let muted_attr = Attrs::new()
-            .family(self.sans)
-            .weight(Weight::MEDIUM)
-            .color(Color::rgb(
-                INK_SECONDARY[0],
-                INK_SECONDARY[1],
-                INK_SECONDARY[2],
-            ));
-        let line_num_attr = Attrs::new()
-            .family(Family::Monospace)
-            .color(Color::rgb(96, 106, 118));
-        let inline_code_attr = Attrs::new().family(Family::Monospace).color(Color::rgb(
-            WATER_CYAN[0],
-            WATER_CYAN[1],
-            WATER_CYAN[2],
-        ));
-
-        let mut spans: Vec<(String, Attrs<'_>)> = Vec::new();
-        let mut fence: Option<usize> = None;
-        let mut code_line_no: usize = 0;
-
-        for raw in text.split_inclusive('\n') {
-            let has_newline = raw.ends_with('\n');
-            let line = raw.strip_suffix('\n').unwrap_or(raw);
-            let trimmed = line.trim();
-            let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
-
-            if let Some(open) = fence {
-                if ticks >= open && ticks == trimmed.len() {
-                    fence = None;
-                    code_line_no = 0;
-                    continue;
-                }
-                code_line_no += 1;
-                self.line_kinds.push(LineKind::Code);
-                spans.push((format!("{code_line_no:>2}  "), line_num_attr.clone()));
-                push_code_line_spans(line, has_newline, &mut spans);
-                continue;
-            }
-
-            if ticks >= 3 {
-                fence = Some(ticks);
-                code_line_no = 0;
-                let lang = trimmed[ticks..].trim();
-                let header = if lang.is_empty() {
-                    "code".to_string()
-                } else {
-                    lang.to_ascii_lowercase()
-                };
-                self.line_kinds.push(LineKind::CodeHeader);
-                let mut text_line = header;
-                if has_newline {
-                    text_line.push('\n');
-                }
-                spans.push((text_line, muted_attr.clone()));
-                continue;
-            }
-
-            if let Some(heading) = strip_heading_prefix(line) {
-                self.line_kinds.push(LineKind::Heading);
-                let mut text_line = heading.to_string();
-                if has_newline {
-                    text_line.push('\n');
-                }
-                spans.push((text_line, heading_attr.clone()));
-                continue;
-            }
-
-            if let Some(bullet_body) = strip_bullet_prefix(line) {
-                self.line_kinds.push(LineKind::Bullet);
-                spans.push(("   ".to_string(), body_attr.clone()));
-                push_inline_spans(
-                    bullet_body,
-                    has_newline,
-                    &body_attr,
-                    &bold_attr,
-                    &inline_code_attr,
-                    &mut spans,
-                );
-                continue;
-            }
-
-            self.line_kinds.push(LineKind::Prose);
-            push_inline_spans(
-                line,
-                has_newline,
-                &body_attr,
-                &bold_attr,
-                &inline_code_attr,
-                &mut spans,
-            );
-        }
-
-        let borrowed: Vec<(&str, Attrs<'_>)> = spans
-            .iter()
-            .map(|(text, attrs)| (text.as_str(), attrs.clone()))
-            .collect();
-        self.body.set_rich_text(
+        shape_markdown_into(
+            &mut self.body,
             &mut self.font,
-            borrowed,
-            &body_attr,
-            Shaping::Advanced,
-            None,
+            self.sans,
+            &mut self.line_kinds,
+            text,
         );
-        self.body.set_scroll(scroll);
-        self.body.shape_until_scroll(&mut self.font, false);
     }
 
     fn draw_body_decorations(
@@ -1800,7 +1828,6 @@ impl PanelRenderer {
         accent: [u8; 3],
     ) {
         let bottom_limit = top_limit + body_h as i32;
-
         for run in self.body.layout_runs() {
             let kind = self
                 .line_kinds
@@ -2311,19 +2338,157 @@ enum KeyCap<'a> {
     Char(&'a str),
 }
 
-fn draw_skeleton_shimmer(frame: &mut Canvas, x: i32, y: i32, content_w: u32, phase: f32) {
-    let widths = [0.92_f32, 0.78, 0.86, 0.58];
+#[allow(clippy::too_many_arguments)]
+fn draw_skeleton_shimmer(
+    frame: &mut Canvas,
+    x: i32,
+    y: i32,
+    content_w: u32,
+    phase: f32,
+    widths: &[f32],
+    bar_h: u32,
+    step_y: i32,
+) {
     for (idx, frac) in widths.iter().enumerate() {
-        let wave = ((phase * 1.4 - idx as f32 * 0.65).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
-        let alpha = (14.0 + wave * 18.0).round() as u8;
+        let wave = ((phase * 1.4 - idx as f32 * 0.55).sin() * 0.5 + 0.5).clamp(0.0, 1.0);
+        let alpha = (18.0 + wave * 20.0).round() as u8;
         let rect = Rect {
             x,
-            y: y + idx as i32 * 24,
-            width: ((content_w as f32 * frac).round() as u32).max(120),
-            height: 14,
+            y: y + idx as i32 * step_y,
+            width: ((content_w as f32 * frac).round() as u32).max(72),
+            height: bar_h,
         };
-        fill_rounded_rect(frame, rect, 6.0, [242, 247, 255, alpha]);
+        fill_rounded_rect(
+            frame,
+            rect,
+            (bar_h as f32 * 0.42).min(6.0),
+            [242, 247, 255, alpha],
+        );
     }
+}
+
+fn shape_markdown_into(
+    buffer: &mut Buffer,
+    font: &mut FontSystem,
+    sans: Family<'static>,
+    line_kinds: &mut Vec<LineKind>,
+    text: &str,
+) {
+    let scroll = buffer.scroll();
+    line_kinds.clear();
+
+    let body_attr = Attrs::new()
+        .family(sans)
+        .weight(Weight::NORMAL)
+        .color(Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]));
+    let heading_attr = Attrs::new()
+        .family(sans)
+        .weight(Weight::SEMIBOLD)
+        .color(Color::rgb(255, 255, 255));
+    let bold_attr = Attrs::new()
+        .family(sans)
+        .weight(Weight::SEMIBOLD)
+        .color(Color::rgb(255, 255, 255));
+    let muted_attr = Attrs::new()
+        .family(sans)
+        .weight(Weight::MEDIUM)
+        .color(Color::rgb(
+            INK_SECONDARY[0],
+            INK_SECONDARY[1],
+            INK_SECONDARY[2],
+        ));
+    let line_num_attr = Attrs::new()
+        .family(Family::Monospace)
+        .color(Color::rgb(96, 106, 118));
+    let inline_code_attr = Attrs::new().family(Family::Monospace).color(Color::rgb(
+        WATER_CYAN[0],
+        WATER_CYAN[1],
+        WATER_CYAN[2],
+    ));
+
+    let mut spans: Vec<(String, Attrs<'_>)> = Vec::new();
+    let mut fence: Option<usize> = None;
+    let mut code_line_no: usize = 0;
+
+    for raw in text.split_inclusive('\n') {
+        let has_newline = raw.ends_with('\n');
+        let line = raw.strip_suffix('\n').unwrap_or(raw);
+        let trimmed = line.trim();
+        let ticks = trimmed.bytes().take_while(|&b| b == b'`').count();
+
+        if let Some(open) = fence {
+            if ticks >= open && ticks == trimmed.len() {
+                fence = None;
+                code_line_no = 0;
+                continue;
+            }
+            code_line_no += 1;
+            line_kinds.push(LineKind::Code);
+            spans.push((format!("{code_line_no:>2}  "), line_num_attr.clone()));
+            push_code_line_spans(line, has_newline, &mut spans);
+            continue;
+        }
+
+        if ticks >= 3 {
+            fence = Some(ticks);
+            code_line_no = 0;
+            let lang = trimmed[ticks..].trim();
+            let header = if lang.is_empty() {
+                "code".to_string()
+            } else {
+                lang.to_ascii_lowercase()
+            };
+            line_kinds.push(LineKind::CodeHeader);
+            let mut text_line = header;
+            if has_newline {
+                text_line.push('\n');
+            }
+            spans.push((text_line, muted_attr.clone()));
+            continue;
+        }
+
+        if let Some(heading) = strip_heading_prefix(line) {
+            line_kinds.push(LineKind::Heading);
+            let mut text_line = heading.to_string();
+            if has_newline {
+                text_line.push('\n');
+            }
+            spans.push((text_line, heading_attr.clone()));
+            continue;
+        }
+
+        if let Some(bullet_body) = strip_bullet_prefix(line) {
+            line_kinds.push(LineKind::Bullet);
+            spans.push(("   ".to_string(), body_attr.clone()));
+            push_inline_spans(
+                bullet_body,
+                has_newline,
+                &body_attr,
+                &bold_attr,
+                &inline_code_attr,
+                &mut spans,
+            );
+            continue;
+        }
+
+        line_kinds.push(LineKind::Prose);
+        push_inline_spans(
+            line,
+            has_newline,
+            &body_attr,
+            &bold_attr,
+            &inline_code_attr,
+            &mut spans,
+        );
+    }
+
+    let borrowed: Vec<(&str, Attrs<'_>)> = spans
+        .iter()
+        .map(|(text, attrs)| (text.as_str(), attrs.clone()))
+        .collect();
+    buffer.set_rich_text(font, borrowed, &body_attr, Shaping::Advanced, None);
+    buffer.set_scroll(scroll);
+    buffer.shape_until_scroll(font, false);
 }
 
 fn draw_water_wave_bar(
@@ -2759,6 +2924,8 @@ mod tests {
                 .0[3],
             0
         );
+        let bar_rect = floating_bar_rect(long_layout.canvas_w, long_layout.bar_y);
+        assert_eq!(bar_rect.x, long_layout.tray.expect("tray box").bx);
         assert_eq!(
             crate::floating_hit_test(
                 long_layout.canvas_w,
@@ -2767,7 +2934,7 @@ mod tests {
                 ViewMode::Solver,
                 SettingsPane::General,
                 false,
-                ((long_layout.canvas_w as i32 - FLOAT_BAR_W) / 2 + 40) as f32,
+                (bar_rect.x + 40) as f32,
                 20.0,
                 1,
             ),
@@ -2781,11 +2948,70 @@ mod tests {
                 ViewMode::Solver,
                 SettingsPane::General,
                 false,
-                ((long_layout.canvas_w as i32 - FLOAT_BAR_W) / 2 + 40) as f32,
+                (bar_rect.x + 40) as f32,
                 (long_layout.bar_y + 18) as f32,
                 1,
             ),
             Some(PanelHit::CaptureShot)
+        );
+
+        let loading_layout = float_renderer.measure_floating_layout(
+            "Waiting for inference…",
+            1,
+            true,
+            false,
+            false,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        assert!(loading_layout.tray.is_some());
+        let loading_img = float_renderer
+            .render_floating_premultiplied(
+                &PanelRenderFrame {
+                    text: "Waiting for inference…",
+                    shots: &shots,
+                    footer: &footer,
+                    activity: HudActivity::Inferring,
+                    phase: 1.2,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &settings,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: None,
+                    saved_flash: false,
+                },
+                loading_layout,
+                false,
+                Some("Analyzing 1/5"),
+            )
+            .expect("floating loading cue frame");
+        assert_eq!(loading_img.width(), FLOAT_TRAY_W as u32 * 2);
+        assert_eq!(loading_img.height(), loading_layout.canvas_h * 2);
+
+        let settings_win = float_renderer
+            .render_settings_window_premultiplied(
+                SettingsPane::General,
+                &settings,
+                Some((780.0, 32.0)),
+                true,
+            )
+            .expect("dedicated settings window");
+        assert_eq!(settings_win.width(), SETTINGS_WIN_W * 2);
+        assert_eq!(settings_win.height(), SETTINGS_WIN_H * 2);
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 785.0, 34.0),
+            Some(PanelHit::CloseSettings)
+        );
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 40.0, 508.0),
+            Some(PanelHit::MenuQuit)
+        );
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 40.0, 102.0),
+            Some(PanelHit::SettingsTab(SettingsPane::Appearance))
         );
     }
 }

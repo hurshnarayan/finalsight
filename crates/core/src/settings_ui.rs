@@ -9,16 +9,19 @@ use crate::config::Hotkeys;
 use crate::hud::{EAR_SIZE, EXPANDED_HEIGHT, EXPANDED_WIDTH};
 use crate::icons::{draw_icon, Icon};
 use crate::theme::{
-    draw_buffer_glyphs, draw_hairline, fill_rounded_rect, rect_path, set_scaled_metrics,
-    set_scaled_size, stroke_rounded_rect, Canvas, INK_PRIMARY, INK_SECONDARY, WATER_CORAL,
-    WATER_MINT,
+    draw_buffer_glyphs, draw_hairline, draw_hex_glass_shell, fill_rounded_rect, rect_path,
+    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, Canvas, HEX_GLASS_CHIP,
+    HEX_GLASS_DIVIDER, INK_PRIMARY, INK_SECONDARY,
 };
 use crate::Rect;
 
 const BX: i32 = EAR_SIZE as i32;
 const BODY_W: i32 = EXPANDED_WIDTH as i32;
 const BODY_H: i32 = EXPANDED_HEIGHT as i32;
-const SIDEBAR_W: i32 = 152;
+const SIDEBAR_W: i32 = 200;
+
+pub const SETTINGS_WIN_W: u32 = 820;
+pub const SETTINGS_WIN_H: u32 = 560;
 
 pub const FLOAT_BAR_W: i32 = 680;
 pub const FLOAT_BAR_H: i32 = 44;
@@ -88,25 +91,51 @@ impl PanelBox {
         }
     }
 
-    fn detail_x(self) -> i32 {
-        self.bx + SIDEBAR_W + 1
+    pub fn settings_window() -> Self {
+        Self {
+            bx: 0,
+            by: 0,
+            w: SETTINGS_WIN_W as i32,
+            h: SETTINGS_WIN_H as i32,
+            dock_y: SETTINGS_WIN_H as i32,
+            thumb_y: 0,
+            footer_y: SETTINGS_WIN_H as i32,
+            show_cta: false,
+        }
     }
 
-    fn detail_w(self) -> i32 {
-        self.w - SIDEBAR_W - 1
+    fn sidebar_w(self) -> i32 {
+        if self.w >= 680 {
+            SIDEBAR_W
+        } else {
+            152
+        }
+    }
+
+    fn panel_x(self) -> i32 {
+        self.bx + self.sidebar_w()
+    }
+
+    fn panel_y(self) -> i32 {
+        self.by + 8
+    }
+
+    fn panel_w(self) -> i32 {
+        (self.w - self.sidebar_w() - 8).max(240)
+    }
+
+    fn panel_h(self) -> i32 {
+        (self.h - 16).max(240)
     }
 }
 
-// Neutral charcoal-slate glass palette matching the reference UI.
-const SIDEBAR_BG: [u8; 3] = [20, 23, 26];
-const CANVAS_BG: [u8; 3] = [24, 28, 31];
-const CARD_BG: [u8; 4] = [34, 39, 43, 232];
-const CARD_BORDER: [u8; 4] = [255, 255, 255, 28];
-const DIVIDER: [u8; 4] = [255, 255, 255, 18];
-const SELECTION_BG: [u8; 4] = [52, 58, 63, 255];
-const HOVER_BG: [u8; 4] = [255, 255, 255, 18];
-const KEYCAP_BG: [u8; 4] = [45, 50, 54, 245];
-const ACCENT_BLUE: [u8; 3] = [132, 198, 214];
+// Strict monochrome Hex dark-glass tokens matching the floating bar.
+const CARD_BG: [u8; 4] = [255, 255, 255, 10];
+const CARD_BORDER: [u8; 4] = [255, 255, 255, 20];
+const DIVIDER: [u8; 4] = HEX_GLASS_DIVIDER;
+const SELECTION_BG: [u8; 4] = HEX_GLASS_CHIP;
+const HOVER_BG: [u8; 4] = [255, 255, 255, 11];
+const KEYCAP_BG: [u8; 4] = HEX_GLASS_CHIP;
 
 /// Active view inside the expanded notch card.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -176,7 +205,7 @@ pub enum PanelHit {
     MenuQuit,
     DismissMenu,
     // Settings sidebar & controls
-    BackToSolver,
+    CloseSettings,
     SettingsTab(SettingsPane),
     ToggleWindowBounds,
     ToggleMock,
@@ -280,126 +309,47 @@ pub fn draw_settings_view_in(
     let bx = pbox.bx;
     let body_w = pbox.w;
     let body_h = pbox.h;
-    let detail_x = pbox.detail_x();
-    let detail_w = pbox.detail_w();
+    let side_w = pbox.sidebar_w();
+    let panel_x = pbox.panel_x();
+    let panel_y = pbox.panel_y();
+    let panel_w = pbox.panel_w();
+    let panel_h = pbox.panel_h();
 
-    // Left sidebar (`sidebarBg` clipped cleanly).
-    let side_rect = Rect {
-        x: bx + 1,
-        y: 1,
-        width: (SIDEBAR_W - 1) as u32,
-        height: (body_h - 2) as u32,
-    };
-    fill_rounded_rect(
-        frame,
-        side_rect,
-        14.0,
-        [SIDEBAR_BG[0], SIDEBAR_BG[1], SIDEBAR_BG[2], opacity_u8],
-    );
-    fill_rounded_rect(
+    // Outer translucent Hex glass shell (zero traffic lights, zero OS title bar).
+    draw_hex_glass_shell(
         frame,
         Rect {
-            x: bx + 1,
-            y: 1,
-            width: (SIDEBAR_W - 1) as u32,
-            height: 44,
-        },
-        0.0,
-        [SIDEBAR_BG[0], SIDEBAR_BG[1], SIDEBAR_BG[2], opacity_u8],
-    );
-    fill_rounded_rect(
-        frame,
-        Rect {
-            x: bx + SIDEBAR_W - 22,
-            y: body_h - 24,
-            width: 22,
-            height: 22,
-        },
-        0.0,
-        [SIDEBAR_BG[0], SIDEBAR_BG[1], SIDEBAR_BG[2], opacity_u8],
-    );
-
-    // Right canvas background.
-    fill_rounded_rect(
-        frame,
-        Rect {
-            x: detail_x,
-            y: 1,
-            width: (detail_w - 1) as u32,
-            height: (body_h - 2) as u32,
+            x: bx,
+            y: pbox.by,
+            width: body_w as u32,
+            height: body_h as u32,
         },
         14.0,
-        [CANVAS_BG[0], CANVAS_BG[1], CANVAS_BG[2], opacity_u8],
+        opacity_u8.clamp(218, 242),
+        None,
     );
 
-    // Vertical divider hairline between sidebar & detail pane.
-    fill_rounded_rect(
-        frame,
-        Rect {
-            x: bx + SIDEBAR_W,
-            y: 1,
-            width: 1,
-            height: (body_h - 2) as u32,
-        },
-        0.0,
-        CARD_BORDER,
-    );
-
-    let back_rect = settings_back_rect(pbox);
-    let back_hov = contains(back_rect, hover);
-    fill_rounded_rect(
-        frame,
-        back_rect,
-        13.0,
-        if back_hov {
-            [255, 255, 255, 28]
-        } else {
-            [255, 255, 255, 14]
-        },
-    );
-    stroke_rounded_rect(frame, back_rect, 13.0, 1.0, [255, 255, 255, 22]);
+    // Subtle monochrome app brand mark top-left (replaces macOS headlights & title bar).
     draw_icon(
         frame,
-        Icon::ArrowLeft,
-        (back_rect.x + 8) as f32,
-        (back_rect.y + 7) as f32,
-        12.0,
-        [235, 240, 255, 235],
+        Icon::Settings,
+        (bx + 18) as f32,
+        (pbox.by + 20) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 230],
     );
     tp.draw(
         frame,
-        "Solver",
-        11.5,
-        Weight::MEDIUM,
+        "lens",
+        13.0,
+        Weight::SEMIBOLD,
         Rect {
-            x: back_rect.x + 24,
-            y: back_rect.y + 5,
-            width: 48,
-            height: 16,
+            x: bx + 38,
+            y: pbox.by + 19,
+            width: 80,
+            height: 18,
         },
         Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
-    );
-
-    let hide_rect = settings_hide_rect(pbox);
-    let hide_hov = contains(hide_rect, hover);
-    fill_rounded_rect(
-        frame,
-        hide_rect,
-        13.0,
-        if hide_hov {
-            [255, 99, 105, 52]
-        } else {
-            [255, 255, 255, 14]
-        },
-    );
-    stroke_rounded_rect(frame, hide_rect, 13.0, 1.0, [255, 255, 255, 20]);
-    draw_icon(
-        frame,
-        Icon::X,
-        (hide_rect.x + 6) as f32,
-        (hide_rect.y + 6) as f32,
-        14.0,
-        [255, 255, 255, 195],
     );
 
     for (idx, item) in SettingsPane::ALL.iter().enumerate() {
@@ -412,15 +362,15 @@ pub fn draw_settings_view_in(
             fill_rounded_rect(frame, rect, 7.0, HOVER_BG);
         }
         let icon_color = if selected {
-            [ACCENT_BLUE[0], ACCENT_BLUE[1], ACCENT_BLUE[2], 245]
+            [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 245]
         } else {
-            [143, 143, 153, 220]
+            [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215]
         };
         draw_icon(
             frame,
             item.icon(),
             (rect.x + 10) as f32,
-            (rect.y + 8) as f32,
+            (rect.y + 9) as f32,
             14.0,
             icon_color,
         );
@@ -435,83 +385,137 @@ pub fn draw_settings_view_in(
             },
             Rect {
                 x: rect.x + 31,
-                y: rect.y + 7,
-                width: rect.width - 36,
+                y: rect.y + 8,
+                width: rect.width.saturating_sub(36),
                 height: 18,
             },
             if selected {
-                Color::rgb(245, 245, 250)
+                Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
             } else {
-                Color::rgb(168, 170, 182)
+                Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2])
             },
         );
     }
 
-    let _ = body_w;
+    let quit_rect = settings_quit_rect(pbox);
+    let quit_hov = contains(quit_rect, hover);
+    if quit_hov {
+        fill_rounded_rect(frame, quit_rect, 7.0, SELECTION_BG);
+    }
     tp.draw(
         frame,
-        "lens 0.1.0",
+        "Quit lens",
+        11.5,
+        Weight::MEDIUM,
+        Rect {
+            x: quit_rect.x + 8,
+            y: quit_rect.y + 5,
+            width: quit_rect.width.saturating_sub(12),
+            height: 16,
+        },
+        if quit_hov {
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
+        } else {
+            Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2])
+        },
+    );
+    tp.draw(
+        frame,
+        "Version 0.1.0",
         10.5,
         Weight::MEDIUM,
         Rect {
-            x: bx + 16,
-            y: body_h - 26,
-            width: 110,
+            x: bx + 20,
+            y: pbox.by + body_h - 30,
+            width: (side_w - 28).max(80) as u32,
             height: 14,
         },
-        Color::rgba(143, 143, 153, 170),
+        Color::rgba(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 180),
     );
 
-    let pad_x = detail_x + 20;
-    let content_w = (detail_w - 40) as u32;
+    // Raised recessed right content panel (`panel` in Hex `rune_ui.rs`).
+    let panel_rect = Rect {
+        x: panel_x,
+        y: panel_y,
+        width: panel_w as u32,
+        height: panel_h as u32,
+    };
+    fill_rounded_rect(frame, panel_rect, 12.0, [10, 11, 14, 138]);
+    stroke_rounded_rect(frame, panel_rect, 12.0, 0.5, [255, 255, 255, 22]);
+
+    let pad_x = panel_x + 28;
+    let content_w = (panel_w - 56).max(200) as u32;
     tp.draw(
         frame,
         pane.title(),
-        17.0,
+        16.5,
         Weight::SEMIBOLD,
         Rect {
             x: pad_x,
-            y: 48,
-            width: 180,
+            y: panel_y + 18,
+            width: 220,
             height: 24,
         },
-        Color::rgb(245, 245, 250),
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
+
     if saved_flash {
         let badge = Rect {
-            x: pad_x + content_w as i32 - 64,
-            y: 50,
-            width: 64,
-            height: 20,
+            x: panel_x + panel_w - 114,
+            y: panel_y + 17,
+            width: 62,
+            height: 22,
         };
-        fill_rounded_rect(
-            frame,
-            badge,
-            10.0,
-            [WATER_MINT[0], WATER_MINT[1], WATER_MINT[2], 32],
-        );
+        fill_rounded_rect(frame, badge, 7.0, HEX_GLASS_CHIP);
         draw_icon(
             frame,
             Icon::Check,
             (badge.x + 7) as f32,
-            (badge.y + 4) as f32,
+            (badge.y + 5) as f32,
             11.0,
-            [WATER_MINT[0], WATER_MINT[1], WATER_MINT[2], 240],
+            [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 235],
         );
         tp.draw(
             frame,
             "Saved",
             10.5,
-            Weight::SEMIBOLD,
+            Weight::MEDIUM,
             Rect {
                 x: badge.x + 21,
-                y: badge.y + 3,
-                width: 40,
+                y: badge.y + 4,
+                width: 38,
                 height: 14,
             },
-            Color::rgb(WATER_MINT[0], WATER_MINT[1], WATER_MINT[2]),
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
     }
+
+    // Minimal monochrome close cross in top-right panel corner.
+    let close_rect = settings_close_rect(pbox);
+    let close_hov = contains(close_rect, hover);
+    if close_hov {
+        fill_rounded_rect(frame, close_rect, 7.0, HEX_GLASS_CHIP);
+    }
+    draw_icon(
+        frame,
+        Icon::X,
+        (close_rect.x + 7) as f32,
+        (close_rect.y + 7) as f32,
+        14.0,
+        if close_hov {
+            [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 245]
+        } else {
+            [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 220]
+        },
+    );
+
+    draw_hairline(
+        frame,
+        panel_x as f32,
+        (panel_y + 56) as f32,
+        panel_w as f32,
+        DIVIDER,
+    );
 
     match pane {
         SettingsPane::General => draw_general_pane(frame, tp, cfg, pad_x, content_w, hover),
@@ -529,9 +533,9 @@ fn draw_general_pane(
     w: u32,
     hover: Option<(f32, f32)>,
 ) {
-    let mut y = 86;
-    draw_section_label(frame, tp, "CAPTURE", x, y);
-    y += 18;
+    let mut y = 84;
+    draw_section_label(frame, tp, "Capture", x, y);
+    y += 20;
     let card1 = Rect {
         x,
         y,
@@ -549,6 +553,7 @@ fn draw_general_pane(
             width: w,
             height: 48,
         },
+        Icon::Maximize,
         "Capture focused window",
         "Clip screenshot to active window bounds",
         cfg.capture_window_bounds,
@@ -556,9 +561,9 @@ fn draw_general_pane(
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 48) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
 
@@ -571,6 +576,7 @@ fn draw_general_pane(
             width: w,
             height: 48,
         },
+        Icon::Layers,
         "Shot buffer capacity",
         "Max screenshots held in memory",
         &format!("{}", cfg.max_shots),
@@ -578,9 +584,9 @@ fn draw_general_pane(
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 97) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
 
@@ -593,6 +599,7 @@ fn draw_general_pane(
             width: w,
             height: 48,
         },
+        Icon::Zap,
         "Offline mock mode",
         "Stream canned reply without calling API",
         cfg.mock,
@@ -600,8 +607,8 @@ fn draw_general_pane(
     );
 
     y += 168;
-    draw_section_label(frame, tp, "INFERENCE", x, y);
-    y += 18;
+    draw_section_label(frame, tp, "Inference", x, y);
+    y += 20;
     let card2 = Rect {
         x,
         y,
@@ -618,14 +625,15 @@ fn draw_general_pane(
             width: w,
             height: 45,
         },
+        Icon::Sparkles,
         "Model",
         &cfg.model,
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 45) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
     draw_fact_row(
@@ -637,6 +645,7 @@ fn draw_general_pane(
             width: w,
             height: 45,
         },
+        Icon::Sliders,
         "Endpoint",
         &cfg.endpoint_host,
     );
@@ -650,9 +659,9 @@ fn draw_appearance_pane(
     w: u32,
     hover: Option<(f32, f32)>,
 ) {
-    let mut y = 86;
-    draw_section_label(frame, tp, "GLASS & TYPE", x, y);
-    y += 18;
+    let mut y = 84;
+    draw_section_label(frame, tp, "Glass & type", x, y);
+    y += 20;
     draw_card(
         frame,
         Rect {
@@ -672,6 +681,7 @@ fn draw_appearance_pane(
             width: w,
             height: 48,
         },
+        Icon::ScrollText,
         "Code & prose size",
         "Body font size in pixels",
         &format!("{:.0}px", cfg.font_size),
@@ -679,9 +689,9 @@ fn draw_appearance_pane(
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 48) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
 
@@ -694,6 +704,7 @@ fn draw_appearance_pane(
             width: w,
             height: 48,
         },
+        Icon::Sparkles,
         "Glass opacity",
         "Stealth transparency over pages",
         &format!("{:.0}%", cfg.opacity * 100.0),
@@ -701,9 +712,9 @@ fn draw_appearance_pane(
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 97) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
 
@@ -716,6 +727,7 @@ fn draw_appearance_pane(
             width: w,
             height: 48,
         },
+        Icon::MousePointer,
         "Cursor follower cue",
         "Show arrowhead + status pill near cursor",
         cfg.cursor_cue_enabled,
@@ -723,9 +735,9 @@ fn draw_appearance_pane(
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 146) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
 
@@ -738,17 +750,18 @@ fn draw_appearance_pane(
             width: w,
             height: 48,
         },
-        "Hover notch to open",
-        "Pop open when pointer enters notch pill",
+        Icon::Maximize,
+        "Hover bar to open",
+        "Pop open on pointer hover when collapsed",
         cfg.hover_notch_enabled,
         hover,
     );
 }
 
 fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkeys, x: i32, w: u32) {
-    let y = 86;
-    draw_section_label(frame, tp, "GLOBAL HOTKEYS (config.json)", x, y);
-    let list_y = y + 18;
+    let y = 84;
+    draw_section_label(frame, tp, "Global hotkeys (config.json)", x, y);
+    let list_y = y + 20;
     let vim_hint = format!(
         "{} / {} / {} / {}",
         hk.vim_left,
@@ -768,7 +781,7 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
         ("New session", &hk.new_session),
         ("Quit lens", &hk.quit),
     ];
-    let row_h = 33;
+    let row_h = 34;
     draw_card(
         frame,
         Rect {
@@ -781,30 +794,37 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
     for (i, (label, keys)) in items.iter().enumerate() {
         let ry = list_y + i as i32 * row_h;
         if i > 0 {
-            draw_hairline(frame, (x + 14) as f32, ry as f32, (w - 28) as f32, DIVIDER);
+            draw_hairline(frame, (x + 16) as f32, ry as f32, (w - 32) as f32, DIVIDER);
         }
+        draw_icon(
+            frame,
+            Icon::Keyboard,
+            (x + 16) as f32,
+            (ry + 10) as f32,
+            13.0,
+            [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 210],
+        );
         tp.draw(
             frame,
             label,
             11.5,
             Weight::MEDIUM,
             Rect {
-                x: x + 14,
-                y: ry + 8,
-                width: 156,
+                x: x + 38,
+                y: ry + 9,
+                width: 170,
                 height: 16,
             },
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
-        let key_w = (keys.chars().count() as u32 * 7 + 16).clamp(64, 178);
+        let key_w = (keys.chars().count() as u32 * 7 + 18).clamp(64, 186);
         let cap = Rect {
-            x: x + w as i32 - 14 - key_w as i32,
+            x: x + w as i32 - 16 - key_w as i32,
             y: ry + 6,
             width: key_w,
-            height: 21,
+            height: 22,
         };
         fill_rounded_rect(frame, cap, 6.0, KEYCAP_BG);
-        stroke_rounded_rect(frame, cap, 6.0, 1.0, [255, 255, 255, 22]);
         tp.draw_mono(
             frame,
             keys,
@@ -812,10 +832,10 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
             Rect {
                 x: cap.x + 8,
                 y: cap.y + 4,
-                width: key_w - 12,
+                width: key_w.saturating_sub(14),
                 height: 14,
             },
-            Color::rgb(196, 218, 255),
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
     }
 }
@@ -828,16 +848,16 @@ fn draw_privacy_pane(
     w: u32,
     hover: Option<(f32, f32)>,
 ) {
-    let mut y = 86;
-    draw_section_label(frame, tp, "STEALTH & DATA", x, y);
-    y += 18;
+    let mut y = 84;
+    draw_section_label(frame, tp, "Stealth & data", x, y);
+    y += 20;
     draw_card(
         frame,
         Rect {
             x,
             y,
             width: w,
-            height: 146,
+            height: 148,
         },
     );
     draw_fact_row(
@@ -849,14 +869,15 @@ fn draw_privacy_pane(
             width: w,
             height: 48,
         },
+        Icon::Camera,
         "Capture API",
         &cfg.capture_capability,
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 48) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
     draw_fact_row(
@@ -868,14 +889,15 @@ fn draw_privacy_pane(
             width: w,
             height: 48,
         },
+        Icon::Shield,
         "Focus & sharing",
         "Nonactivating · sharingType = none",
     );
     draw_hairline(
         frame,
-        (x + 14) as f32,
+        (x + 16) as f32,
         (y + 97) as f32,
-        (w - 28) as f32,
+        (w - 32) as f32,
         DIVIDER,
     );
     draw_toggle_row(
@@ -887,6 +909,7 @@ fn draw_privacy_pane(
             width: w,
             height: 48,
         },
+        Icon::RotateCcw,
         "Disk diagnostics",
         "Keep screenshots in memory regardless",
         cfg.log_to_disk,
@@ -1003,32 +1026,14 @@ pub fn draw_morph_menu_in(
             );
         }
         if contains(r, hover) {
-            fill_rounded_rect(
-                frame,
-                r,
-                8.0,
-                if *danger {
-                    [242, 114, 124, (38.0 * reveal) as u8]
-                } else {
-                    [255, 255, 255, (22.0 * reveal) as u8]
-                },
-            );
+            fill_rounded_rect(frame, r, 8.0, [255, 255, 255, (22.0 * reveal) as u8]);
         }
-        let fg = if *danger {
-            Color::rgba(
-                WATER_CORAL[0],
-                WATER_CORAL[1],
-                WATER_CORAL[2],
-                (240.0 * reveal) as u8,
-            )
-        } else {
-            Color::rgba(
-                INK_PRIMARY[0],
-                INK_PRIMARY[1],
-                INK_PRIMARY[2],
-                (242.0 * reveal) as u8,
-            )
-        };
+        let fg = Color::rgba(
+            INK_PRIMARY[0],
+            INK_PRIMARY[1],
+            INK_PRIMARY[2],
+            (if *danger { 225.0 } else { 242.0 } * reveal) as u8,
+        );
         tp.draw(
             frame,
             name,
@@ -1069,7 +1074,12 @@ pub fn draw_morph_menu_in(
                 (r.x + r.width as i32 - 22) as f32,
                 (r.y + 9) as f32,
                 12.0,
-                [158, 193, 255, (240.0 * reveal) as u8],
+                [
+                    INK_PRIMARY[0],
+                    INK_PRIMARY[1],
+                    INK_PRIMARY[2],
+                    (235.0 * reveal) as u8,
+                ],
             );
         }
     }
@@ -1117,19 +1127,19 @@ pub fn hit_test_in(
 
     match view_mode {
         ViewMode::Settings => {
-            if in_rect(settings_back_rect(pbox), x, y) {
-                return Some(PanelHit::BackToSolver);
+            if in_rect(settings_close_rect(pbox), x, y) {
+                return Some(PanelHit::CloseSettings);
             }
-            if in_rect(settings_hide_rect(pbox), x, y) {
-                return Some(PanelHit::Hide);
+            if in_rect(settings_quit_rect(pbox), x, y) {
+                return Some(PanelHit::MenuQuit);
             }
             for (idx, tab) in SettingsPane::ALL.iter().enumerate() {
                 if in_rect(sidebar_tab_rect(pbox, idx), x, y) {
                     return Some(PanelHit::SettingsTab(*tab));
                 }
             }
-            let px = pbox.detail_x() + 20;
-            let pw = (pbox.detail_w() - 40) as u32;
+            let px = pbox.panel_x() + 28;
+            let pw = (pbox.panel_w() - 56).max(200) as u32;
             match pane {
                 SettingsPane::General => {
                     let y0 = 104;
@@ -1393,12 +1403,11 @@ pub fn solver_bottom_buttons_in(pbox: PanelBox) -> [(PanelHit, Rect); 6] {
     ]
 }
 
-/// Top-center floating bar bounds horizontally centered at `bar_y`.
+/// Floating bar bounds left-aligned with the dynamic tray below (`x = 0`).
 pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
     let w = FLOAT_BAR_W.min(canvas_w as i32);
-    let x = ((canvas_w as i32 - w) / 2).max(0);
     Rect {
-        x,
+        x: 0,
         y: bar_y,
         width: w as u32,
         height: FLOAT_BAR_H as u32,
@@ -1587,30 +1596,42 @@ pub fn floating_hit_test(
     None
 }
 
-fn settings_back_rect(pbox: PanelBox) -> Rect {
+/// Hit-test the dedicated Hex-style floating Settings window (`820 x 560`).
+pub fn settings_window_hit_test(pane: SettingsPane, x: f32, y: f32) -> Option<PanelHit> {
+    hit_test_in(
+        PanelBox::settings_window(),
+        ViewMode::Settings,
+        pane,
+        false,
+        x,
+        y,
+    )
+}
+
+fn settings_close_rect(pbox: PanelBox) -> Rect {
     Rect {
-        x: pbox.bx + 16,
-        y: 8,
-        width: 76,
-        height: 26,
+        x: pbox.panel_x() + pbox.panel_w() - 42,
+        y: pbox.panel_y() + 14,
+        width: 28,
+        height: 28,
     }
 }
 
-fn settings_hide_rect(pbox: PanelBox) -> Rect {
+fn settings_quit_rect(pbox: PanelBox) -> Rect {
     Rect {
-        x: pbox.bx + pbox.w - 44,
-        y: 8,
-        width: 26,
+        x: pbox.bx + 12,
+        y: pbox.by + pbox.h - 62,
+        width: (pbox.sidebar_w() - 24).max(80) as u32,
         height: 26,
     }
 }
 
 fn sidebar_tab_rect(pbox: PanelBox, idx: usize) -> Rect {
     Rect {
-        x: pbox.bx + 10,
-        y: 52 + idx as i32 * 36,
-        width: (SIDEBAR_W - 20) as u32,
-        height: 30,
+        x: pbox.bx + 12,
+        y: pbox.by + 58 + idx as i32 * 36,
+        width: (pbox.sidebar_w() - 24).max(80) as u32,
+        height: 32,
     }
 }
 
@@ -1655,10 +1676,12 @@ fn draw_card(frame: &mut Canvas, rect: Rect) {
     stroke_rounded_rect(frame, rect, 10.0, 1.0, CARD_BORDER);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_toggle_row(
     frame: &mut Canvas,
     tp: &mut TextPainter<'_>,
     row: Rect,
+    icon: Icon,
     title: &str,
     sub: &str,
     on: bool,
@@ -1677,18 +1700,26 @@ fn draw_toggle_row(
             HOVER_BG,
         );
     }
+    draw_icon(
+        frame,
+        icon,
+        (row.x + 16) as f32,
+        (row.y + 10) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215],
+    );
     tp.draw(
         frame,
         title,
         12.5,
         Weight::MEDIUM,
         Rect {
-            x: row.x + 14,
+            x: row.x + 40,
             y: row.y + 8,
-            width: row.width - 70,
+            width: row.width.saturating_sub(96),
             height: 17,
         },
-        Color::rgb(241, 241, 246),
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
     tp.draw(
         frame,
@@ -1696,18 +1727,18 @@ fn draw_toggle_row(
         10.5,
         Weight::NORMAL,
         Rect {
-            x: row.x + 14,
+            x: row.x + 40,
             y: row.y + 26,
-            width: row.width - 70,
+            width: row.width.saturating_sub(96),
             height: 15,
         },
-        Color::rgb(143, 143, 153),
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
     );
     let sw = switch_rect(row);
-    let track_rgba = if on {
-        [ACCENT_BLUE[0], ACCENT_BLUE[1], ACCENT_BLUE[2], 240]
+    let (track_rgba, knob_rgba) = if on {
+        ([236, 239, 244, 228], [18, 19, 22, 245])
     } else {
-        [255, 255, 255, 36]
+        ([255, 255, 255, 34], [235, 238, 244, 225])
     };
     fill_rounded_rect(frame, sw, 10.0, track_rgba);
     let knob_x = if on {
@@ -1724,31 +1755,41 @@ fn draw_toggle_row(
             height: 16,
         },
         8.0,
-        [255, 255, 255, 248],
+        knob_rgba,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_stepper_row(
     frame: &mut Canvas,
     tp: &mut TextPainter<'_>,
     row: Rect,
+    icon: Icon,
     title: &str,
     sub: &str,
     value: &str,
     hover: Option<(f32, f32)>,
 ) {
+    draw_icon(
+        frame,
+        icon,
+        (row.x + 16) as f32,
+        (row.y + 10) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215],
+    );
     tp.draw(
         frame,
         title,
         12.5,
         Weight::MEDIUM,
         Rect {
-            x: row.x + 14,
+            x: row.x + 40,
             y: row.y + 8,
-            width: row.width - 120,
+            width: row.width.saturating_sub(148),
             height: 17,
         },
-        Color::rgb(241, 241, 246),
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
     tp.draw(
         frame,
@@ -1756,12 +1797,12 @@ fn draw_stepper_row(
         10.5,
         Weight::NORMAL,
         Rect {
-            x: row.x + 14,
+            x: row.x + 40,
             y: row.y + 26,
-            width: row.width - 120,
+            width: row.width.saturating_sub(148),
             height: 15,
         },
-        Color::rgb(143, 143, 153),
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
     );
 
     let pill = Rect {
@@ -1770,16 +1811,15 @@ fn draw_stepper_row(
         width: 90,
         height: 24,
     };
-    fill_rounded_rect(frame, pill, 12.0, KEYCAP_BG);
-    stroke_rounded_rect(frame, pill, 12.0, 1.0, [255, 255, 255, 22]);
+    fill_rounded_rect(frame, pill, 7.0, KEYCAP_BG);
 
     let dec = stepper_dec_rect(row);
     let inc = stepper_inc_rect(row);
     if contains(dec, hover) {
-        fill_rounded_rect(frame, dec, 10.0, [255, 255, 255, 26]);
+        fill_rounded_rect(frame, dec, 6.0, [255, 255, 255, 24]);
     }
     if contains(inc, hover) {
-        fill_rounded_rect(frame, inc, 10.0, [255, 255, 255, 26]);
+        fill_rounded_rect(frame, inc, 6.0, [255, 255, 255, 24]);
     }
     draw_icon(
         frame,
@@ -1787,7 +1827,7 @@ fn draw_stepper_row(
         (dec.x + 6) as f32,
         (dec.y + 6) as f32,
         11.0,
-        [220, 225, 240, 235],
+        [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 225],
     );
     draw_icon(
         frame,
@@ -1795,7 +1835,7 @@ fn draw_stepper_row(
         (inc.x + 6) as f32,
         (inc.y + 6) as f32,
         11.0,
-        [220, 225, 240, 235],
+        [INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2], 225],
     );
     tp.draw(
         frame,
@@ -1808,23 +1848,38 @@ fn draw_stepper_row(
             width: 40,
             height: 15,
         },
-        Color::rgb(241, 241, 246),
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
 }
 
-fn draw_fact_row(frame: &mut Canvas, tp: &mut TextPainter<'_>, row: Rect, key: &str, value: &str) {
+fn draw_fact_row(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    row: Rect,
+    icon: Icon,
+    key: &str,
+    value: &str,
+) {
+    draw_icon(
+        frame,
+        icon,
+        (row.x + 16) as f32,
+        (row.y + 16) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215],
+    );
     tp.draw(
         frame,
         key,
         12.0,
         Weight::MEDIUM,
         Rect {
-            x: row.x + 14,
+            x: row.x + 40,
             y: row.y + 15,
             width: 96,
             height: 16,
         },
-        Color::rgb(143, 143, 153),
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
     );
     tp.draw(
         frame,
@@ -1832,12 +1887,12 @@ fn draw_fact_row(frame: &mut Canvas, tp: &mut TextPainter<'_>, row: Rect, key: &
         11.5,
         Weight::MEDIUM,
         Rect {
-            x: row.x + 114,
+            x: row.x + 140,
             y: row.y + 15,
-            width: row.width - 128,
+            width: row.width.saturating_sub(156),
             height: 16,
         },
-        Color::rgb(230, 234, 245),
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
 }
 

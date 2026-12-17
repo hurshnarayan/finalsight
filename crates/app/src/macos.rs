@@ -1,17 +1,18 @@
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
-    encode_shot, floating_hit_test, last_code_block, preview_hit_test, AppendShot, Config,
-    CursorCueRenderer, Error, FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent,
-    NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit,
-    PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode,
-    FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
+    encode_shot, floating_hit_test, last_code_block, preview_hit_test, settings_window_hit_test,
+    AppendShot, Config, CursorCueRenderer, Error, FloatingLayout, FooterStatus, HudActivity,
+    Inference, InferenceEvent, NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer,
+    PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring,
+    UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_BAR_W, WATER_FADE, WATER_MORPH,
+    WATER_TRAIL,
 };
 use lens_overlay_mac::{
     copy_text, cursor_location, cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action,
@@ -26,11 +27,13 @@ const TOAST_TTL: Duration = Duration::from_millis(1400);
 const BULGE_TTL: Duration = Duration::from_millis(2400);
 const ATTENTION_TTL: Duration = Duration::from_millis(2600);
 const SAVED_FLASH_TTL: Duration = Duration::from_millis(1400);
+const STREAM_PAINT_INTERVAL: Duration = Duration::from_millis(90);
 
 struct Session {
     overlay: MacOverlay,
     cursor_window: FloatingHudWindow,
     preview_window: FloatingHudWindow,
+    settings_window: FloatingHudWindow,
     renderer: PanelRenderer,
     cursor_renderer: CursorCueRenderer,
     preview_renderer: PreviewRenderer,
@@ -56,8 +59,10 @@ struct Session {
     expanded: bool,
     click_through: bool,
     panel_dirty: bool,
+    stream_dirty: bool,
     floating_uploaded: bool,
     last_layout: Option<FloatingLayout>,
+    cached_content_layout: Option<FloatingLayout>,
     had_toast: bool,
     tray_h: Spring,
     view_mode: ViewMode,
@@ -70,6 +75,8 @@ struct Session {
     preview_index: Option<usize>,
     preview_hover: Option<(f32, f32)>,
     preview_hover_hit: Option<PreviewHit>,
+    settings_hover: Option<(f32, f32)>,
+    settings_hover_hit: Option<PanelHit>,
     saved_until: Option<Instant>,
     cursor_cue_enabled: bool,
     hover_notch_enabled: bool,
@@ -94,6 +101,8 @@ impl Session {
         self.answer.clear();
         self.code = None;
         self.finished = None;
+        self.stream_dirty = false;
+        self.cached_content_layout = None;
         self.renderer.retain_thumbnails(&self.shots);
         self.renderer.reset_scroll();
     }
@@ -286,21 +295,13 @@ impl Session {
                 );
                 self.panel_dirty = true;
             }
-            PanelHit::OpenSettings => {
-                self.close_preview();
-                self.menu_open = false;
-                self.view_mode = if self.view_mode == ViewMode::Settings {
-                    ViewMode::Solver
+            PanelHit::OpenSettings | PanelHit::MenuOpenSettings => {
+                if self.view_mode == ViewMode::Settings {
+                    self.close_settings_window(session);
                 } else {
-                    ViewMode::Settings
-                };
-                self.panel_dirty = true;
-            }
-            PanelHit::MenuOpenSettings => {
-                self.close_preview();
-                self.menu_open = false;
-                self.view_mode = ViewMode::Settings;
-                self.panel_dirty = true;
+                    self.open_settings_window();
+                }
+                return;
             }
             PanelHit::PreviewShot(index) => {
                 if index < self.shots.shots().len() {
@@ -311,9 +312,9 @@ impl Session {
             PanelHit::DeleteShot(index) => {
                 self.delete_shot(index);
             }
-            PanelHit::BackToSolver => {
-                self.view_mode = ViewMode::Solver;
-                self.panel_dirty = true;
+            PanelHit::CloseSettings => {
+                self.close_settings_window(session);
+                return;
             }
             PanelHit::SettingsTab(pane) => {
                 self.settings_pane = pane;
@@ -392,7 +393,11 @@ impl Session {
                 return;
             }
         }
-        self.reveal(session);
+        if self.view_mode == ViewMode::Settings {
+            self.draw_settings_window();
+        } else {
+            self.reveal(session);
+        }
     }
 
     fn cursor_cue_label(&self) -> Option<String> {
@@ -415,6 +420,59 @@ impl Session {
             HudActivity::Copied => Some("copied".into()),
             HudActivity::Error => Some("error".into()),
             HudActivity::Idle => None,
+        }
+    }
+
+    fn open_settings_window(&mut self) {
+        self.close_preview();
+        self.menu_open = false;
+        self.view_mode = ViewMode::Settings;
+        self.settings_hover = None;
+        self.settings_hover_hit = None;
+        self.floating_uploaded = false;
+        self.last_layout = None;
+        self.cached_content_layout = None;
+        self.hover = None;
+        self.hover_hit = None;
+        self.ticker.stop();
+        if let Err(error) = self.overlay.hide() {
+            eprintln!("lens: {error}");
+        }
+        self.cursor_window.hide();
+        self.visible = true;
+        self.draw_settings_window();
+    }
+
+    fn close_settings_window(&mut self, session: &Desktop) {
+        self.settings_window.hide();
+        self.settings_hover = None;
+        self.settings_hover_hit = None;
+        self.view_mode = ViewMode::Solver;
+        self.panel_dirty = true;
+        self.visible = true;
+        self.reveal(session);
+    }
+
+    fn draw_settings_window(&mut self) {
+        let scale = self.sync_backing_scale();
+        let snapshot = self.settings_snapshot();
+        let saved_flash = self.saved_until.is_some_and(|until| Instant::now() < until);
+        let rendered = self.renderer.render_settings_window_premultiplied(
+            self.settings_pane,
+            &snapshot,
+            self.settings_hover,
+            saved_flash,
+        );
+        match rendered {
+            Ok(img) => {
+                if let Err(error) = self
+                    .settings_window
+                    .show_centered_premultiplied(self.main, &img, scale)
+                {
+                    eprintln!("lens: Could not display settings window. {error}");
+                }
+            }
+            Err(error) => eprintln!("lens: Could not render settings window. {error}"),
         }
     }
 
@@ -468,7 +526,8 @@ impl Session {
                 .unwrap_or(0);
             match action {
                 Action::VimLeft if cur == 0 => {
-                    self.view_mode = ViewMode::Solver;
+                    self.close_settings_window(session);
+                    return;
                 }
                 Action::VimLeft | Action::VimUp => {
                     self.settings_pane = panes[(cur + panes.len() - 1) % panes.len()];
@@ -478,8 +537,7 @@ impl Session {
                 }
                 _ => return,
             }
-            self.panel_dirty = true;
-            self.reveal(session);
+            self.draw_settings_window();
             return;
         }
 
@@ -620,11 +678,16 @@ impl Session {
         self.expanded = false;
         self.floating_uploaded = false;
         self.last_layout = None;
+        self.cached_content_layout = None;
         self.menu_open = false;
+        self.view_mode = ViewMode::Solver;
         self.hover = None;
         self.hover_hit = None;
+        self.settings_hover = None;
+        self.settings_hover_hit = None;
         self.pending_scroll = 0.0;
         self.close_preview();
+        self.settings_window.hide();
         self.ticker.stop();
         self.tray_h.jump(0.0);
         self.menu_reveal.jump(0.0);
@@ -637,6 +700,11 @@ impl Session {
     }
 
     fn reveal(&mut self, session: &Desktop) {
+        if self.view_mode == ViewMode::Settings {
+            self.visible = true;
+            self.draw_settings_window();
+            return;
+        }
         let now = Instant::now();
         if !self.visible {
             self.visible = true;
@@ -699,16 +767,28 @@ impl Session {
         } else {
             self.notice.as_deref().unwrap_or_default()
         };
-        let mut target_layout = self.renderer.measure_floating_layout(
-            body_text,
-            shot_count,
-            self.activity.is_processing(),
-            has_answer,
-            queue_pending,
-            self.view_mode,
-            self.menu_open,
-            max_canvas_h,
-        );
+        let stream_due = now.duration_since(self.last_shimmer) >= STREAM_PAINT_INTERVAL;
+        let should_remeasure = self.panel_dirty
+            || !self.floating_uploaded
+            || self.cached_content_layout.is_none()
+            || (self.stream_dirty && stream_due);
+        let mut target_layout = if should_remeasure {
+            self.stream_dirty = false;
+            let measured = self.renderer.measure_floating_layout(
+                body_text,
+                shot_count,
+                self.activity.is_processing(),
+                has_answer,
+                queue_pending,
+                self.view_mode,
+                self.menu_open,
+                max_canvas_h,
+            );
+            self.cached_content_layout = Some(measured);
+            measured
+        } else {
+            self.cached_content_layout.unwrap()
+        };
         let target_tray_h = target_layout.tray.map_or(0.0, |t| t.h as f32);
         if target_tray_h > 0.0 && self.tray_h.x < 1.0 {
             self.tray_h.jump(52.0_f32.min(target_tray_h));
@@ -757,6 +837,7 @@ impl Session {
             || self.saved_until.is_some()
             || self.pending_scroll.abs() > 0.01
             || self.panel_dirty
+            || self.stream_dirty
             || queue_pending
             || show_cursor
             || !self.tray_h.settled()
@@ -818,23 +899,30 @@ impl Session {
             self.notice.as_deref().unwrap_or_default()
         };
         let shimmer_due = self.activity.is_processing()
-            && now.duration_since(self.last_shimmer) >= Duration::from_millis(66);
+            && now.duration_since(self.last_shimmer) >= STREAM_PAINT_INTERVAL;
+        let resize_due = if self.activity.is_processing() {
+            shimmer_due
+        } else {
+            self.last_layout != Some(layout)
+        };
         let needs_panel = !self.floating_uploaded
             || self.panel_dirty
             || shimmer_due
             || !self.menu_reveal.settled()
-            || self.last_layout != Some(layout);
+            || resize_due;
 
         if needs_panel {
-            if shimmer_due {
-                self.last_shimmer = now;
-            }
+            self.last_shimmer = now;
             self.panel_dirty = false;
             self.last_layout = Some(layout);
             let snapshot = self.settings_snapshot();
             let saved_flash = self.saved_until.is_some_and(|until| now < until);
             let (toast_title, _, _, _, _) = self.notch_queue.current();
-            let status_badge = (has_toast && !self.activity.is_processing()).then_some(toast_title);
+            let status_badge = if self.activity.is_processing() || has_toast {
+                Some(toast_title)
+            } else {
+                None
+            };
             let shown = self
                 .renderer
                 .render_floating_premultiplied(
@@ -863,6 +951,7 @@ impl Session {
                         scale,
                         1.0,
                         f64::from(layout.bar_y),
+                        f64::from(FLOAT_BAR_W),
                     )
                 });
             match shown {
@@ -938,6 +1027,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             overlay: MacOverlay::new()?,
             cursor_window: FloatingHudWindow::new_cursor(main)?,
             preview_window: FloatingHudWindow::new_preview(main)?,
+            settings_window: FloatingHudWindow::new_settings(main)?,
             renderer,
             cursor_renderer: CursorCueRenderer::with_scale(initial_scale)?,
             preview_renderer: PreviewRenderer::new()?,
@@ -963,8 +1053,10 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             expanded: false,
             click_through: false,
             panel_dirty: true,
+            stream_dirty: false,
             floating_uploaded: false,
             last_layout: None,
+            cached_content_layout: None,
             had_toast: false,
             tray_h: Spring::at(0.0),
             view_mode: ViewMode::Solver,
@@ -977,6 +1069,8 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             preview_index: None,
             preview_hover: None,
             preview_hover_hit: None,
+            settings_hover: None,
+            settings_hover_hit: None,
             saved_until: None,
             cursor_cue_enabled: true,
             hover_notch_enabled: false,
@@ -1153,6 +1247,50 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 }
                 Some(PreviewHit::ImageArea) => {}
                 Some(PreviewHit::Close) | None => state.close_preview(),
+            }
+        });
+
+    let weak_settings_hover = Arc::downgrade(&session);
+    session
+        .get(main)
+        .borrow()
+        .settings_window
+        .on_hover(move |pos| {
+            let (Some(session), Some(main)) =
+                (weak_settings_hover.upgrade(), MainThreadMarker::new())
+            else {
+                return;
+            };
+            let mut state = session.get(main).borrow_mut();
+            if state.view_mode != ViewMode::Settings {
+                return;
+            }
+            let hit = pos.and_then(|(x, y)| settings_window_hit_test(state.settings_pane, x, y));
+            if hit != state.settings_hover_hit || (hit.is_none() && state.settings_hover.is_some())
+            {
+                state.settings_hover_hit = hit;
+                state.settings_hover = pos;
+                state.draw_settings_window();
+            }
+        });
+
+    let weak_settings_click = Arc::downgrade(&session);
+    session
+        .get(main)
+        .borrow()
+        .settings_window
+        .on_click(move |x, y| {
+            let (Some(session), Some(main)) =
+                (weak_settings_click.upgrade(), MainThreadMarker::new())
+            else {
+                return;
+            };
+            let mut state = session.get(main).borrow_mut();
+            if state.view_mode != ViewMode::Settings {
+                return;
+            }
+            if let Some(hit) = settings_window_hit_test(state.settings_pane, x, y) {
+                state.apply_hit(&session, hit);
             }
         });
 
@@ -1363,32 +1501,65 @@ pub fn run(config: Config, check: bool) -> Result<()> {
     })
 }
 
+struct StreamInbox {
+    chunks: String,
+    wake_pending: bool,
+}
+
 fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
     state.invalidate_answer();
     let revision = state.revision;
     let shot_count = shots.len();
     let weak = Arc::downgrade(session);
+    let inbox = Arc::new(Mutex::new(StreamInbox {
+        chunks: String::new(),
+        wake_pending: false,
+    }));
     let started = state
         .inference
         .as_ref()
         .map_err(ToString::to_string)
         .and_then(|inference| {
+            let inbox = Arc::clone(&inbox);
             inference
                 .start(shots, move |event| {
                     let Some(session) = weak.upgrade() else {
                         return;
                     };
-                    DispatchQueue::main().exec_async(move || {
-                        let Some(main) = MainThreadMarker::new() else {
-                            return;
-                        };
-                        let mut state = session.get(main).borrow_mut();
-                        if state.revision != revision {
-                            return;
-                        }
-                        match event {
-                            InferenceEvent::Delta(chunk) => {
-                                state.answer.push_str(&chunk);
+                    match event {
+                        InferenceEvent::Delta(chunk) => {
+                            let should_wake = {
+                                let mut guard = inbox.lock().unwrap_or_else(|e| e.into_inner());
+                                guard.chunks.push_str(&chunk);
+                                if guard.wake_pending {
+                                    false
+                                } else {
+                                    guard.wake_pending = true;
+                                    true
+                                }
+                            };
+                            if !should_wake {
+                                return;
+                            }
+                            let inbox_wake = Arc::clone(&inbox);
+                            DispatchQueue::main().exec_async(move || {
+                                let drained = {
+                                    let mut guard =
+                                        inbox_wake.lock().unwrap_or_else(|e| e.into_inner());
+                                    guard.wake_pending = false;
+                                    std::mem::take(&mut guard.chunks)
+                                };
+                                if drained.is_empty() {
+                                    return;
+                                }
+                                let Some(main) = MainThreadMarker::new() else {
+                                    return;
+                                };
+                                let mut state = session.get(main).borrow_mut();
+                                if state.revision != revision {
+                                    return;
+                                }
+                                state.answer.push_str(&drained);
                                 state.activity = HudActivity::Inferring;
                                 state.notch_queue.set_base(
                                     "Streaming solution",
@@ -1396,64 +1567,101 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                     HudActivity::Inferring,
                                     PillMode::Processing,
                                 );
-                            }
-                            InferenceEvent::Finished { tokens, elapsed } => {
-                                state.code = last_code_block(&state.answer)
-                                    .filter(|code| !code.trim().is_empty())
-                                    .map(str::to_owned);
-                                state.finished = Some((elapsed, tokens));
-                                state.activity = HudActivity::Done;
-                                let secs = elapsed.as_secs_f64();
-                                let n = state.shots.shots().len();
-                                let sub = match tokens {
-                                    Some(tok) => {
-                                        format!("{n} shots · {} · {secs:.1}s · {tok}t", state.model)
-                                    }
-                                    None => format!("{n} shots · {} · {secs:.1}s", state.model),
-                                };
-                                state.notch_queue.set_base(
-                                    "Ready",
-                                    None,
-                                    HudActivity::Idle,
-                                    PillMode::Idle,
-                                );
-                                state.notch_queue.push(
-                                    "Solution ready",
-                                    Some(sub),
-                                    HudActivity::Done,
-                                    PillMode::DoneBulge,
-                                    BULGE_TTL,
-                                );
-                                state.cursor_hold_until = Some(Instant::now() + CURSOR_DONE_HOLD);
-                            }
-                            InferenceEvent::Failed(error) => {
-                                if !state.answer.is_empty() {
-                                    state.answer.push_str("\n\n");
+                                state.notice = None;
+                                state.stream_dirty = true;
+                                if state.visible {
+                                    state.ensure_ticker(&session);
                                 }
-                                state.answer.push_str(&error.to_string());
-                                state.activity = HudActivity::Error;
-                                state.notch_queue.set_base(
-                                    "Ready",
-                                    None,
-                                    HudActivity::Idle,
-                                    PillMode::Idle,
-                                );
-                                state.notch_queue.push(
-                                    "Inference failed",
-                                    None,
-                                    HudActivity::Error,
-                                    PillMode::Attention,
-                                    ATTENTION_TTL,
-                                );
-                                state.cursor_hold_until = Some(Instant::now() + CURSOR_DONE_HOLD);
-                            }
+                            });
                         }
-                        state.notice = None;
-                        state.panel_dirty = true;
-                        if state.visible {
-                            state.step_frame(&session, Instant::now());
+                        event => {
+                            let inbox_done = Arc::clone(&inbox);
+                            DispatchQueue::main().exec_async(move || {
+                                let trailing = {
+                                    let mut guard =
+                                        inbox_done.lock().unwrap_or_else(|e| e.into_inner());
+                                    guard.wake_pending = false;
+                                    std::mem::take(&mut guard.chunks)
+                                };
+                                let Some(main) = MainThreadMarker::new() else {
+                                    return;
+                                };
+                                let mut state = session.get(main).borrow_mut();
+                                if state.revision != revision {
+                                    return;
+                                }
+                                if !trailing.is_empty() {
+                                    state.answer.push_str(&trailing);
+                                }
+                                match event {
+                                    InferenceEvent::Delta(_) => {}
+                                    InferenceEvent::Finished { tokens, elapsed } => {
+                                        state.code = last_code_block(&state.answer)
+                                            .filter(|code| !code.trim().is_empty())
+                                            .map(str::to_owned);
+                                        state.finished = Some((elapsed, tokens));
+                                        state.activity = HudActivity::Done;
+                                        let secs = elapsed.as_secs_f64();
+                                        let n = state.shots.shots().len();
+                                        let sub = match tokens {
+                                            Some(tok) => {
+                                                format!(
+                                                    "{n} shots · {} · {secs:.1}s · {tok}t",
+                                                    state.model
+                                                )
+                                            }
+                                            None => {
+                                                format!("{n} shots · {} · {secs:.1}s", state.model)
+                                            }
+                                        };
+                                        state.notch_queue.set_base(
+                                            "Ready",
+                                            None,
+                                            HudActivity::Idle,
+                                            PillMode::Idle,
+                                        );
+                                        state.notch_queue.push(
+                                            "Solution ready",
+                                            Some(sub),
+                                            HudActivity::Done,
+                                            PillMode::DoneBulge,
+                                            BULGE_TTL,
+                                        );
+                                        state.cursor_hold_until =
+                                            Some(Instant::now() + CURSOR_DONE_HOLD);
+                                    }
+                                    InferenceEvent::Failed(error) => {
+                                        if !state.answer.is_empty() {
+                                            state.answer.push_str("\n\n");
+                                        }
+                                        state.answer.push_str(&error.to_string());
+                                        state.activity = HudActivity::Error;
+                                        state.notch_queue.set_base(
+                                            "Ready",
+                                            None,
+                                            HudActivity::Idle,
+                                            PillMode::Idle,
+                                        );
+                                        state.notch_queue.push(
+                                            "Inference failed",
+                                            None,
+                                            HudActivity::Error,
+                                            PillMode::Attention,
+                                            ATTENTION_TTL,
+                                        );
+                                        state.cursor_hold_until =
+                                            Some(Instant::now() + CURSOR_DONE_HOLD);
+                                    }
+                                }
+                                state.notice = None;
+                                state.stream_dirty = false;
+                                state.panel_dirty = true;
+                                if state.visible {
+                                    state.step_frame(&session, Instant::now());
+                                }
+                            });
                         }
-                    });
+                    }
                 })
                 .map_err(|error| error.to_string())
         });

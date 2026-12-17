@@ -169,17 +169,19 @@ impl MacOverlay {
         scale: f64,
         alpha: f64,
         bar_y_in_canvas: f64,
+        anchor_bar_w: f64,
     ) -> Result<()> {
         let size = upload_rgba_to_view_scaled(&self.view, content, scale, true)?;
         let screen = cursor_screen(self.main)?;
         let center_x = screen.visible.origin.x + screen.visible.size.width * 0.5;
+        let visible_left = screen.visible.origin.x + 8.0;
+        let visible_right = screen.visible.origin.x + screen.visible.size.width - size.width - 8.0;
+        let left_x =
+            (center_x - anchor_bar_w * 0.5).clamp(visible_left, visible_right.max(visible_left));
         let visible_top = screen.visible.origin.y + screen.visible.size.height;
         let bar_screen_top = visible_top - 96.0;
         let rect = NSRect::new(
-            NSPoint::new(
-                center_x - size.width * 0.5,
-                bar_screen_top + bar_y_in_canvas - size.height,
-            ),
+            NSPoint::new(left_x, bar_screen_top + bar_y_in_canvas - size.height),
             size,
         );
         self.panel.setAlphaValue(alpha.clamp(0.0, 1.0));
@@ -298,12 +300,46 @@ impl FloatingHudWindow {
         })
     }
 
+    pub fn new_settings(main: MainThreadMarker) -> Result<Self> {
+        let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(820.0, 560.0));
+        let handles = create_focusless_panel(main, rect, POPUP_MENU_WINDOW_LEVEL + 2, false)?;
+        Ok(Self {
+            panel: handles.panel,
+            view: handles.view,
+            last_frame: None,
+        })
+    }
+
     pub fn on_click(&self, handler: impl Fn(f32, f32) + 'static) {
         self.view.ivars().borrow_mut().on_click = Some(Box::new(handler));
     }
 
     pub fn on_hover(&self, handler: impl Fn(Option<(f32, f32)>) + 'static) {
         self.view.ivars().borrow_mut().on_hover = Some(Box::new(handler));
+    }
+
+    /// Show centered on active cursor screen without stealing key window focus.
+    pub fn show_centered_premultiplied(
+        &mut self,
+        main: MainThreadMarker,
+        content: &RgbaImage,
+        scale: f64,
+    ) -> Result<()> {
+        let size = upload_rgba_to_view_scaled(&self.view, content, scale, true)?;
+        let screen = cursor_screen(main)?;
+        let origin_x = screen.visible.origin.x + (screen.visible.size.width - size.width) * 0.5;
+        let origin_y = screen.visible.origin.y + (screen.visible.size.height - size.height) * 0.5;
+        let rect = NSRect::new(NSPoint::new(origin_x, origin_y), size);
+        self.panel.setAlphaValue(1.0);
+        if !self
+            .last_frame
+            .is_some_and(|prev| approx_eq_rect(prev, rect))
+        {
+            self.panel.setFrame_display(rect, false);
+            self.last_frame = Some(rect);
+        }
+        self.panel.orderFrontRegardless();
+        Ok(())
     }
 
     /// Show full-screen anchored to `rect` without stealing key window focus.
