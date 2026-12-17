@@ -311,13 +311,14 @@ impl PanelRenderer {
         shot_count: usize,
         processing: bool,
         has_answer: bool,
+        failed: bool,
         has_toast: bool,
         view_mode: ViewMode,
         menu_open: bool,
         max_canvas_h: u32,
     ) -> FloatingLayout {
         let bar_y = if shot_count > 0 { FLOAT_SHOTS_ROW_H } else { 0 };
-        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer);
+        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer, failed);
         let has_tray = processing || has_answer || view_mode == ViewMode::Settings || menu_open;
         if !has_tray {
             let toast_h = if has_toast { FLOAT_BAR_GAP + 30 } else { 0 };
@@ -397,8 +398,12 @@ impl PanelRenderer {
         if let Some(pbox) = layout.tray {
             self.draw_floating_tray(&mut frame, spec, pbox, has_answer, status_badge);
         } else if let Some(toast) = status_badge {
-            let show_solve =
-                floating_bar_shows_solve(shot_count, spec.activity.is_processing(), has_answer);
+            let show_solve = floating_bar_shows_solve(
+                shot_count,
+                spec.activity.is_processing(),
+                has_answer,
+                spec.activity == HudActivity::Error,
+            );
             self.draw_floating_toast(
                 &mut frame,
                 layout.canvas_w,
@@ -534,7 +539,8 @@ impl PanelRenderer {
         let shot_count = spec.shots.shots().len();
         let has_content = shot_count > 0 || !spec.text.is_empty();
         let processing = spec.activity.is_processing();
-        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer);
+        let failed = spec.activity == HudActivity::Error;
+        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer, failed);
         let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
         let accent = spec.activity.accent();
         let bar_alpha = self.opacity.clamp(176, 212);
@@ -620,7 +626,13 @@ impl PanelRenderer {
                     if hovered {
                         fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
                     }
-                    let label = if processing { "Solving" } else { "Solve" };
+                    let label = if processing {
+                        "Solving"
+                    } else if failed {
+                        "Try again"
+                    } else {
+                        "Solve"
+                    };
                     let ink = if processing {
                         Color::rgb(WATER_CYAN[0], WATER_CYAN[1], WATER_CYAN[2])
                     } else if shot_count > 0 || hovered {
@@ -634,7 +646,7 @@ impl PanelRenderer {
                         Rect {
                             x: rect.x + 10,
                             y: rect.y + 8,
-                            width: 48,
+                            width: 64,
                             height: 18,
                         },
                         12.0,
@@ -651,9 +663,10 @@ impl PanelRenderer {
                             0.9,
                         );
                     } else {
+                        let key_x = if failed { rect.x + 76 } else { rect.x + 62 };
                         self.draw_vector_keycaps(
                             frame,
-                            rect.x + 62,
+                            key_x,
                             rect.y + 6,
                             &[
                                 KeyCap::Vec(Icon::KeyCtrl),
@@ -2567,6 +2580,24 @@ fn wrap_code_line(raw: &str, max_cols: usize) -> Vec<String> {
     chunks
 }
 
+fn split_inline_section_heading(line: &str) -> Option<(&'static str, &str)> {
+    let trimmed = line.trim();
+    let unbold = trimmed.trim_start_matches("**");
+    for label in ["Approach", "Complexity Analysis", "Complexity"] {
+        if let Some(rest) = unbold.strip_prefix(label) {
+            let clean_rest = rest
+                .trim_start_matches("**")
+                .trim_start_matches(':')
+                .trim_start_matches("**")
+                .trim_start();
+            if rest.starts_with(':') || rest.starts_with("**") || clean_rest.is_empty() {
+                return Some((label, clean_rest));
+            }
+        }
+    }
+    None
+}
+
 fn shape_markdown_into(
     buffer: &mut Buffer,
     font: &mut FontSystem,
@@ -2610,6 +2641,7 @@ fn shape_markdown_into(
     let mut spans: Vec<(String, Attrs<'_>)> = Vec::new();
     let mut fence: Option<usize> = None;
     let mut code_line_no: usize = 0;
+    let mut need_heading_gap = false;
 
     for raw in text.split_inclusive('\n') {
         let has_newline = raw.ends_with('\n');
@@ -2622,6 +2654,11 @@ fn shape_markdown_into(
                 fence = None;
                 code_line_no = 0;
                 continue;
+            }
+            if need_heading_gap {
+                spans.push(("\n".to_string(), body_attr.clone()));
+                line_kinds.push(LineKind::Prose);
+                need_heading_gap = false;
             }
             code_line_no += 1;
             let wrapped = wrap_code_line(line, code_cols);
@@ -2642,6 +2679,7 @@ fn shape_markdown_into(
         if ticks >= 3 {
             fence = Some(ticks);
             code_line_no = 0;
+            need_heading_gap = false;
             let lang = trimmed[ticks..].trim();
             let header = if lang.is_empty() {
                 "code".to_string()
@@ -2664,7 +2702,50 @@ fn shape_markdown_into(
                 text_line.push('\n');
             }
             spans.push((text_line, heading_attr.clone()));
+            need_heading_gap = has_newline;
             continue;
+        }
+
+        if let Some((heading, rest)) = split_inline_section_heading(line) {
+            line_kinds.push(LineKind::Heading);
+            if rest.is_empty() {
+                let mut text_line = format!("{heading}:");
+                if has_newline {
+                    text_line.push('\n');
+                }
+                spans.push((text_line, heading_attr.clone()));
+                need_heading_gap = has_newline;
+            } else {
+                spans.push((format!("{heading}:\n\n"), heading_attr.clone()));
+                line_kinds.push(LineKind::Prose);
+                line_kinds.push(LineKind::Prose);
+                let clean = sanitize_latex_line(rest);
+                push_inline_spans(
+                    &clean,
+                    has_newline,
+                    &body_attr,
+                    &bold_attr,
+                    &inline_code_attr,
+                    &mut spans,
+                );
+                need_heading_gap = false;
+            }
+            continue;
+        }
+
+        if trimmed.is_empty() {
+            need_heading_gap = false;
+            line_kinds.push(LineKind::Prose);
+            if has_newline {
+                spans.push(("\n".to_string(), body_attr.clone()));
+            }
+            continue;
+        }
+
+        if need_heading_gap {
+            spans.push(("\n".to_string(), body_attr.clone()));
+            line_kinds.push(LineKind::Prose);
+            need_heading_gap = false;
         }
 
         if let Some(bullet_body) = strip_bullet_prefix(line) {
@@ -3014,6 +3095,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             ViewMode::Solver,
             false,
             800,
@@ -3026,6 +3108,7 @@ mod tests {
         let toast_layout = float_renderer.measure_floating_layout(
             "",
             0,
+            false,
             false,
             false,
             true,
@@ -3069,6 +3152,7 @@ mod tests {
             false,
             false,
             false,
+            false,
             ViewMode::Solver,
             false,
             800,
@@ -3097,12 +3181,21 @@ mod tests {
         assert!(wrapped.len() >= 2);
         assert!(wrapped.iter().all(|chunk| chunk.chars().count() <= 46));
         assert!(wrapped[1].starts_with("    "));
+        assert_eq!(
+            split_inline_section_heading("Approach:\n".trim()),
+            Some(("Approach", ""))
+        );
+        assert_eq!(
+            split_inline_section_heading("**Approach:** Use binary search"),
+            Some(("Approach", "Use binary search"))
+        );
 
         let short_layout = float_renderer.measure_floating_layout(
             "```python\ndef f(x):\n    return x\n```\n",
             1,
             true,
             true,
+            false,
             false,
             ViewMode::Solver,
             false,
@@ -3113,6 +3206,7 @@ mod tests {
             1,
             false,
             true,
+            false,
             false,
             ViewMode::Solver,
             false,
@@ -3197,6 +3291,7 @@ mod tests {
             true,
             false,
             false,
+            false,
             ViewMode::Solver,
             false,
             800,
@@ -3226,6 +3321,34 @@ mod tests {
             .expect("floating loading cue frame");
         assert_eq!(loading_img.width(), FLOAT_TRAY_W as u32 * 2);
         assert_eq!(loading_img.height(), loading_layout.canvas_h * 2);
+
+        let err_layout = float_renderer.measure_floating_layout(
+            "Inference timed out after 30 seconds",
+            1,
+            false,
+            true,
+            true,
+            false,
+            ViewMode::Solver,
+            false,
+            800,
+        );
+        assert!(err_layout.tray.is_some());
+        assert_eq!(
+            crate::floating_hit_test(
+                err_layout.canvas_w,
+                err_layout.bar_y,
+                err_layout.tray,
+                ViewMode::Solver,
+                SettingsPane::General,
+                false,
+                460.0,
+                (err_layout.bar_y + 18) as f32,
+                1,
+                true,
+            ),
+            Some(PanelHit::SendNow)
+        );
 
         let settings_win = float_renderer
             .render_settings_window_premultiplied(

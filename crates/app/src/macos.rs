@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
-    encode_shot, floating_hit_test, last_code_block, preview_hit_test, settings_window_hit_test,
-    AppendShot, Config, CursorCueRenderer, Error, FloatingLayout, FooterStatus, HudActivity,
-    Inference, InferenceEvent, NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer,
-    PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring,
-    UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE,
-    WATER_MORPH, WATER_TRAIL,
+    encode_shot, floating_bar_shows_solve, floating_hit_test, last_code_block, preview_hit_test,
+    settings_window_hit_test, AppendShot, Config, CursorCueRenderer, Error, FloatingLayout,
+    FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay, PanelHit,
+    PanelRenderFrame, PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane,
+    ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP,
+    FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
     copy_text, cursor_location, cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action,
@@ -98,8 +98,12 @@ impl Session {
     }
 
     fn show_solve(&self) -> bool {
-        let processing = self.activity.is_processing();
-        processing || (self.shots.shots().len() > 0 && !self.has_answer())
+        floating_bar_shows_solve(
+            self.shots.shots().len(),
+            self.activity.is_processing(),
+            self.has_answer(),
+            self.activity == HudActivity::Error,
+        )
     }
 
     fn invalidate_answer(&mut self) {
@@ -787,6 +791,7 @@ impl Session {
                 shot_count,
                 self.activity.is_processing(),
                 has_answer,
+                self.activity == HudActivity::Error,
                 queue_pending,
                 self.view_mode,
                 self.menu_open,

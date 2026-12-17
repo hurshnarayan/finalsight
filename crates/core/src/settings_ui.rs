@@ -24,7 +24,7 @@ pub const SETTINGS_WIN_W: u32 = 820;
 pub const SETTINGS_WIN_H: u32 = 560;
 
 pub const FLOAT_BAR_COMPACT_W: i32 = 500;
-pub const FLOAT_BAR_W: i32 = 644;
+pub const FLOAT_BAR_W: i32 = 660;
 pub const FLOAT_BAR_H: i32 = 44;
 pub const FLOAT_BAR_GAP: i32 = 10;
 pub const FLOAT_SHOT_W: u32 = 122;
@@ -1404,13 +1404,14 @@ pub fn solver_bottom_buttons_in(pbox: PanelBox) -> [(PanelHit, Rect); 6] {
     ]
 }
 
-/// Whether the Solve action pill is currently needed (`processing` or unsubmitted shots).
+/// Whether the action pill (`Solve` / `Try again`) should render in the floating bar.
 pub const fn floating_bar_shows_solve(
     shot_count: usize,
     processing: bool,
     has_answer: bool,
+    failed: bool,
 ) -> bool {
-    processing || (shot_count > 0 && !has_answer)
+    processing || (shot_count > 0 && (!has_answer || failed))
 }
 
 /// Floating bar bounds left-aligned with the dynamic tray below (`x = 0`).
@@ -1469,7 +1470,7 @@ pub fn floating_bar_buttons_for(
             Rect {
                 x: x0 + 448,
                 y,
-                width: 132,
+                width: 148,
                 height: 32,
             },
         ));
