@@ -19,7 +19,7 @@ rust-version = "1.80"
 [profile.release]
 strip = true
 
-[profile.dev.package.lens-core]
+[profile.dev.package.finalsight-core]
 opt-level = 2
 
 [profile.dev.package.tiny-skia]

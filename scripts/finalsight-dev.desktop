@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Finalsight Dev
+Comment=Capture screenshots and show streamed responses
+Exec=/usr/bin/finalsight-dev --show
+Icon=camera-photo
+Terminal=false
+StartupNotify=false
+Categories=Utility;

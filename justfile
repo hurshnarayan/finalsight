@@ -16,13 +16,13 @@ test:
 # Build the stripped release binary.
 build:
     cargo build --locked --release --workspace --no-default-features --target-dir target
-    @identity=$(target/release/lens --version) && case "$identity" in \
-        'lens '*-dev*' (stable)') echo "Built development binary: $identity" ;; \
+    @identity=$(target/release/finalsight --version) && case "$identity" in \
+        'finalsight '*-dev*' (stable)') echo "Built development binary: $identity" ;; \
         *) just verify-stable ;; \
     esac
 
 build-experimental:
-    cargo build --locked --release --workspace --no-default-features --features lens/experimental --target-dir target/experimental
+    cargo build --locked --release --workspace --no-default-features --features finalsight/experimental --target-dir target/experimental
 
 # Package the experimental Linux executable for its target architecture.
 [positional-arguments]
@@ -44,30 +44,35 @@ package-wayland target binary:
     cp docs/development/wayland.md "$stage/$package/docs/development/" && \
     tar -C "$stage" -czf "dist/$package.tar.gz" "$package"
 
+# Package the experimental Ubuntu build as a desktop app.
+[positional-arguments]
+package-ubuntu target binary:
+    sh scripts/package-ubuntu.sh "$1" "$2"
+
 # Inspect the compiled channel of a locally built executable.
 [positional-arguments]
-verify-stable artifact="target/release/lens":
+verify-stable artifact="target/release/finalsight":
     @lens_identity=$("$1" --version) && case "$lens_identity" in \
-        'lens '*-dev*) echo "Stable verification rejected dev version: $lens_identity" >&2; exit 1 ;; \
-        'lens '*" (stable)") echo "Verified $lens_identity" ;; \
+        'finalsight '*-dev*) echo "Stable verification rejected dev version: $lens_identity" >&2; exit 1 ;; \
+        'finalsight '*" (stable)") echo "Verified $lens_identity" ;; \
         *) echo "Stable verification rejected $lens_identity" >&2; exit 1 ;; \
     esac
 
 smoke: build build-experimental
-    @identity=$(target/release/lens --version) && case "$identity" in \
-        'lens '*-dev*) if just verify-stable target/release/lens; then echo 'Stable verification accepted a development binary' >&2; exit 1; fi ;; \
+    @identity=$(target/release/finalsight --version) && case "$identity" in \
+        'finalsight '*-dev*) if just verify-stable target/release/finalsight; then echo 'Stable verification accepted a development binary' >&2; exit 1; fi ;; \
         *) just verify-stable ;; \
     esac
-    @lens_identity=$(target/experimental/release/lens --version) && case "$lens_identity" in \
-        'lens '*" (experimental)") echo "Verified $lens_identity" ;; \
+    @lens_identity=$(target/experimental/release/finalsight --version) && case "$lens_identity" in \
+        'finalsight '*" (experimental)") echo "Verified $lens_identity" ;; \
         *) echo "Expected experimental build, got $lens_identity" >&2; exit 1 ;; \
     esac
-    @if just verify-stable target/experimental/release/lens; then echo 'Stable verification accepted an experimental build' >&2; exit 1; fi
+    @if just verify-stable target/experimental/release/finalsight; then echo 'Stable verification accepted an experimental build' >&2; exit 1; fi
 
 # Opt-in live capture check. Requires Screen Recording access.
 [macos]
 smoke-macos:
-    cargo test --locked -p lens-capture-mac macos::tests::native_capture_returns_an_in_memory_frame -- --ignored --exact
+    cargo test --locked -p finalsight-capture-mac macos::tests::native_capture_returns_an_in_memory_frame -- --ignored --exact
 
 # Exercise live SSE against a local synthetic endpoint.
 smoke-inference:
@@ -76,7 +81,7 @@ smoke-inference:
 # Pass application flags directly after `run`.
 [positional-arguments]
 run *args:
-    cargo run --locked -p lens -- "$@"
+    cargo run --locked -p finalsight -- "$@"
 
 accept:
     @echo 'The acceptance harness lands in M8.'

@@ -22,6 +22,7 @@ const SIDEBAR_W: i32 = 200;
 
 pub const SETTINGS_WIN_W: u32 = 820;
 pub const SETTINGS_WIN_H: u32 = 560;
+pub const FLOAT_MENU_MIN_TRAY_H: u32 = 32 + 206 + 12;
 
 pub const FLOAT_BAR_COMPACT_W: i32 = 500;
 pub const FLOAT_BAR_W: i32 = 660;
@@ -222,6 +223,8 @@ pub enum PanelHit {
     ToggleLogToDisk,
     PasteApiKey,
     ClearApiKey,
+    SetProviderOpenAi,
+    SetProviderGemini,
 }
 
 /// Snapshot of live settings rendered in the Settings view and Morph Menu.
@@ -240,8 +243,14 @@ pub struct UiSettingsSnapshot {
     pub cursor_cue_enabled: bool,
     pub hover_notch_enabled: bool,
     pub capture_capability: String,
-    pub gnome_portal: bool,
+    pub gnome_shortcuts: Option<GnomeShortcuts>,
     pub hotkeys: Hotkeys,
+}
+
+#[derive(Clone, Debug)]
+pub struct GnomeShortcuts {
+    pub status: &'static str,
+    pub rows: Vec<(&'static str, String)>,
 }
 
 pub struct TextPainter<'a> {
@@ -310,6 +319,7 @@ pub fn draw_settings_view_in(
     opacity_u8: u8,
     hover: Option<(f32, f32)>,
     saved_flash: bool,
+    feedback: Option<&str>,
 ) {
     let bx = pbox.bx;
     let body_w = pbox.w;
@@ -345,7 +355,7 @@ pub fn draw_settings_view_in(
     );
     tp.draw(
         frame,
-        "lens",
+        "finalsight",
         13.0,
         Weight::SEMIBOLD,
         Rect {
@@ -409,7 +419,7 @@ pub fn draw_settings_view_in(
     }
     tp.draw(
         frame,
-        "Quit lens",
+        "Quit finalsight",
         11.5,
         Weight::MEDIUM,
         Rect {
@@ -464,7 +474,21 @@ pub fn draw_settings_view_in(
         Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );
 
-    if saved_flash {
+    if let Some(message) = feedback {
+        tp.draw(
+            frame,
+            message,
+            11.0,
+            Weight::MEDIUM,
+            Rect {
+                x: pad_x + 110,
+                y: panel_y + 22,
+                width: content_w.saturating_sub(140),
+                height: 18,
+            },
+            Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
+        );
+    } else if saved_flash {
         let badge = Rect {
             x: panel_x + panel_w - 114,
             y: panel_y + 17,
@@ -555,14 +579,43 @@ fn draw_general_pane(
         width: w,
         height: 48,
     };
-    if cfg.gnome_portal {
+    if cfg.gnome_shortcuts.is_some() {
+        if contains(source_row, hover) {
+            fill_rounded_rect(frame, source_row, 7.0, HOVER_BG);
+        }
         draw_fact_row(
             frame,
             tp,
             source_row,
             Icon::Maximize,
             "Capture source",
-            "Selected at launch",
+            "Choose window or display",
+        );
+        let choose = Rect {
+            x: source_row.x + source_row.width as i32 - 82,
+            y: source_row.y + 12,
+            width: 68,
+            height: 24,
+        };
+        let choose_bg = if contains(choose, hover) {
+            [255, 255, 255, 28]
+        } else {
+            KEYCAP_BG
+        };
+        fill_rounded_rect(frame, choose, 7.0, choose_bg);
+        stroke_rounded_rect(frame, choose, 7.0, 1.0, CARD_BORDER);
+        tp.draw(
+            frame,
+            "Choose",
+            11.0,
+            Weight::MEDIUM,
+            Rect {
+                x: choose.x + 13,
+                y: choose.y + 5,
+                width: choose.width.saturating_sub(18),
+                height: 15,
+            },
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
     } else {
         draw_toggle_row(
@@ -630,26 +683,25 @@ fn draw_general_pane(
         x,
         y,
         width: w,
-        height: 138,
+        height: 182,
     };
     draw_card(frame, card2);
-    draw_fact_row(
+    draw_provider_row(
         frame,
         tp,
         Rect {
             x,
             y,
             width: w,
-            height: 45,
+            height: 46,
         },
-        Icon::Sparkles,
-        "Model",
-        &cfg.model,
+        &cfg.endpoint_host,
+        hover,
     );
     draw_hairline(
         frame,
         (x + 16) as f32,
-        (y + 45) as f32,
+        (y + 46) as f32,
         (w - 32) as f32,
         DIVIDER,
     );
@@ -662,9 +714,9 @@ fn draw_general_pane(
             width: w,
             height: 45,
         },
-        Icon::Sliders,
-        "Endpoint",
-        &cfg.endpoint_host,
+        Icon::Sparkles,
+        "Model",
+        &cfg.model,
     );
     draw_hairline(
         frame,
@@ -673,12 +725,32 @@ fn draw_general_pane(
         (w - 32) as f32,
         DIVIDER,
     );
+    draw_fact_row(
+        frame,
+        tp,
+        Rect {
+            x,
+            y: y + 91,
+            width: w,
+            height: 45,
+        },
+        Icon::Sliders,
+        "Endpoint",
+        &cfg.endpoint_host,
+    );
+    draw_hairline(
+        frame,
+        (x + 16) as f32,
+        (y + 136) as f32,
+        (w - 32) as f32,
+        DIVIDER,
+    );
     draw_api_key_row(
         frame,
         tp,
         Rect {
             x,
-            y: y + 92,
+            y: y + 136,
             width: w,
             height: 46,
         },
@@ -705,7 +777,11 @@ fn draw_appearance_pane(
             x,
             y,
             width: w,
-            height: 196,
+            height: if cfg.gnome_shortcuts.is_some() {
+                148
+            } else {
+                196
+            },
         },
     );
 
@@ -770,7 +846,7 @@ fn draw_appearance_pane(
         cfg.cursor_cue_enabled,
         hover,
     );
-    if cfg.gnome_portal {
+    if cfg.gnome_shortcuts.is_some() {
         return;
     }
     draw_hairline(
@@ -807,11 +883,10 @@ fn draw_shortcuts_pane(
 ) {
     let hk = &cfg.hotkeys;
     let y = 84;
-    let header = if cfg.gnome_portal {
-        "Commands for GNOME Custom Shortcuts"
-    } else {
-        "Global hotkeys (config.json)"
-    };
+    let header = cfg
+        .gnome_shortcuts
+        .as_ref()
+        .map_or("Global hotkeys (config.json)", |shortcuts| shortcuts.status);
     draw_section_label(frame, tp, header, x, y);
     let list_y = y + 20;
     let vim_hint = format!(
@@ -821,34 +896,29 @@ fn draw_shortcuts_pane(
         hk.vim_up.rsplit('+').next().unwrap_or("K"),
         hk.vim_right.rsplit('+').next().unwrap_or("L"),
     );
-    let items: [(&str, &str); 10] = if cfg.gnome_portal {
-        [
-            ("Capture shot", "lens capture"),
-            ("Send manually", "lens send"),
-            ("Cancel inference", "lens cancel"),
-            ("Preview shots", "lens preview"),
-            ("Scroll response", "lens scroll-up / scroll-down"),
-            ("Hide / show", "lens hide"),
-            ("Toggle click-through", "lens click-through"),
-            ("Copy code", "lens copy"),
-            ("New session", "lens reset"),
-            ("Quit", "lens quit"),
-        ]
+    let macos_items = [
+        ("Capture shot", hk.capture.as_str()),
+        ("Send manually", &hk.send),
+        ("Preview shots", &hk.preview),
+        ("Drop last shot", &hk.drop_last),
+        ("Vim UI & preview", &vim_hint),
+        ("Hide / show", &hk.hide),
+        ("Toggle pass / scroll", &hk.toggle_click_through),
+        ("Copy code", &hk.copy),
+        ("New session", &hk.new_session),
+        ("Quit Finalsight", &hk.quit),
+    ];
+    let gnome_items;
+    let (items, row_h): (&[(&str, &str)], i32) = if let Some(shortcuts) = &cfg.gnome_shortcuts {
+        gnome_items = shortcuts
+            .rows
+            .iter()
+            .map(|(label, key)| (*label, key.as_str()))
+            .collect::<Vec<_>>();
+        (&gnome_items, 30)
     } else {
-        [
-            ("Capture shot", &hk.capture),
-            ("Send manually", &hk.send),
-            ("Preview shots", &hk.preview),
-            ("Drop last shot", &hk.drop_last),
-            ("Vim UI & preview", &vim_hint),
-            ("Stealth hide / show", &hk.hide),
-            ("Toggle pass / scroll", &hk.toggle_click_through),
-            ("Copy code", &hk.copy),
-            ("New session", &hk.new_session),
-            ("Quit lens", &hk.quit),
-        ]
+        (&macos_items, 34)
     };
-    let row_h = 34;
     draw_card(
         frame,
         Rect {
@@ -884,7 +954,7 @@ fn draw_shortcuts_pane(
             },
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
-        let key_w = (keys.chars().count() as u32 * 7 + 18).clamp(64, 220);
+        let key_w = (keys.chars().count() as u32 * 6 + 22).clamp(64, 220);
         let cap = Rect {
             x: x + w as i32 - 16 - key_w as i32,
             y: ry + 6,
@@ -897,9 +967,9 @@ fn draw_shortcuts_pane(
             keys,
             10.0,
             Rect {
-                x: cap.x + 8,
+                x: cap.x + 10,
                 y: cap.y + 4,
-                width: key_w.saturating_sub(14),
+                width: key_w.saturating_sub(16),
                 height: 14,
             },
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
@@ -924,7 +994,11 @@ fn draw_privacy_pane(
             x,
             y,
             width: w,
-            height: 148,
+            height: if cfg.gnome_shortcuts.is_some() {
+                98
+            } else {
+                148
+            },
         },
     );
     draw_fact_row(
@@ -958,13 +1032,13 @@ fn draw_privacy_pane(
         },
         Icon::Shield,
         "Focus & sharing",
-        if cfg.gnome_portal {
+        if cfg.gnome_shortcuts.is_some() {
             "Nonactivating · GNOME may record panel"
         } else {
             "Nonactivating · sharingType = none"
         },
     );
-    if cfg.gnome_portal {
+    if cfg.gnome_shortcuts.is_some() {
         return;
     }
     draw_hairline(
@@ -1065,6 +1139,7 @@ pub fn draw_morph_menu_in(
         );
     }
 
+    let gnome = cfg.gnome_shortcuts.is_some();
     let rows: [(&str, Option<&str>, bool, bool); 6] = [
         (
             "Mock mode",
@@ -1073,34 +1148,35 @@ pub fn draw_morph_menu_in(
             false,
         ),
         (
-            if cfg.gnome_portal {
+            if gnome {
                 "Capture source"
             } else {
                 "Window bounds"
             },
-            Some(if cfg.gnome_portal {
+            Some(if gnome {
                 "Portal"
             } else if cfg.capture_window_bounds {
                 "Win"
             } else {
                 "Full"
             }),
-            cfg.capture_window_bounds,
+            !gnome && cfg.capture_window_bounds,
             false,
         ),
         ("Cursor cue", None, cfg.cursor_cue_enabled, false),
         (
-            if cfg.gnome_portal {
-                "Overlay"
-            } else {
-                "Hover notch"
-            },
-            cfg.gnome_portal.then_some("Float"),
+            if gnome { "Hide overlay" } else { "Hover notch" },
+            None,
             cfg.hover_notch_enabled,
             false,
         ),
         ("Settings…", None, false, false),
-        ("Quit lens", Some("⌃⇧Q"), false, true),
+        (
+            "Quit finalsight",
+            Some(if gnome { "Ctrl+Shift+Q" } else { "⌃⇧Q" }),
+            false,
+            true,
+        ),
     ];
 
     for (idx, (name, badge, active, danger)) in rows.iter().enumerate() {
@@ -1114,7 +1190,7 @@ pub fn draw_morph_menu_in(
                 [255, 255, 255, (18.0 * reveal) as u8],
             );
         }
-        if contains(r, hover) && !(cfg.gnome_portal && matches!(idx, 1 | 3)) {
+        if contains(r, hover) {
             fill_rounded_rect(frame, r, 8.0, [255, 255, 255, (22.0 * reveal) as u8]);
         }
         let fg = Color::rgba(
@@ -1131,21 +1207,27 @@ pub fn draw_morph_menu_in(
             Rect {
                 x: r.x + 10,
                 y: r.y + 7,
-                width: 126,
+                width: 136,
                 height: 16,
             },
             fg,
         );
         if let Some(badge) = badge {
+            let badge_w = (badge.chars().count() as u32 * 6 + 6).clamp(30, 82);
+            let badge_x = if *active || idx == 0 {
+                r.x + r.width as i32 - 26 - badge_w as i32
+            } else {
+                r.x + r.width as i32 - 10 - badge_w as i32
+            };
             tp.draw(
                 frame,
                 badge,
                 10.5,
                 Weight::MEDIUM,
                 Rect {
-                    x: r.x + r.width as i32 - 54,
+                    x: badge_x,
                     y: r.y + 8,
-                    width: 30,
+                    width: badge_w,
                     height: 15,
                 },
                 Color::rgba(
@@ -1276,6 +1358,13 @@ pub fn hit_test_in(
                         y,
                     ) {
                         return Some(PanelHit::ToggleMock);
+                    }
+                    let provider_row = general_provider_row(px, pw);
+                    if in_rect(provider_openai_rect(provider_row), x, y) {
+                        return Some(PanelHit::SetProviderOpenAi);
+                    }
+                    if in_rect(provider_gemini_rect(provider_row), x, y) {
+                        return Some(PanelHit::SetProviderGemini);
                     }
                     let api_row = general_api_key_row(px, pw);
                     if in_rect(paste_key_rect(api_row), x, y) {
@@ -1509,6 +1598,39 @@ pub const fn floating_bar_shows_solve(
     processing || (shot_count > 0 && (!has_answer || failed))
 }
 
+/// The action slot shown in the floating bar and used by its pointer hit test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FloatingBarAction {
+    Hidden,
+    Solve,
+    Cancel,
+}
+
+impl FloatingBarAction {
+    pub const fn for_activity(
+        shot_count: usize,
+        activity: crate::HudActivity,
+        has_answer: bool,
+    ) -> Self {
+        if activity.is_inferring() {
+            Self::Cancel
+        } else if floating_bar_shows_solve(
+            shot_count,
+            false,
+            has_answer,
+            matches!(activity, crate::HudActivity::Error),
+        ) {
+            Self::Solve
+        } else {
+            Self::Hidden
+        }
+    }
+
+    pub const fn visible(self) -> bool {
+        !matches!(self, Self::Hidden)
+    }
+}
+
 /// Floating bar bounds left-aligned with the dynamic tray below (`x = 0`).
 pub fn floating_bar_rect_for(canvas_w: u32, bar_y: i32, show_solve: bool) -> Rect {
     let target = if show_solve {
@@ -1531,14 +1653,12 @@ pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
 }
 
 /// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`/`Cancel`, `Settings`).
-pub fn floating_bar_buttons_for_state(
+pub fn floating_bar_buttons_for_action(
     canvas_w: u32,
     bar_y: i32,
-    processing: bool,
-    show_solve: bool,
+    action: FloatingBarAction,
 ) -> Vec<(PanelHit, Rect)> {
-    let show_action = processing || show_solve;
-    let bar = floating_bar_rect_for(canvas_w, bar_y, show_action);
+    let bar = floating_bar_rect_for(canvas_w, bar_y, action.visible());
     let x0 = bar.x;
     let y = bar.y + 6;
     let mut out = vec![
@@ -1561,14 +1681,13 @@ pub fn floating_bar_buttons_for_state(
             },
         ),
     ];
-    if show_action {
-        let hit = if processing {
-            PanelHit::CancelInference
-        } else {
-            PanelHit::SendNow
-        };
+    if action.visible() {
         out.push((
-            hit,
+            if action == FloatingBarAction::Cancel {
+                PanelHit::CancelInference
+            } else {
+                PanelHit::SendNow
+            },
             Rect {
                 x: x0 + 448,
                 y,
@@ -1595,7 +1714,12 @@ pub fn floating_bar_buttons_for(
     bar_y: i32,
     show_solve: bool,
 ) -> Vec<(PanelHit, Rect)> {
-    floating_bar_buttons_for_state(canvas_w, bar_y, false, show_solve)
+    let action = if show_solve {
+        FloatingBarAction::Solve
+    } else {
+        FloatingBarAction::Hidden
+    };
+    floating_bar_buttons_for_action(canvas_w, bar_y, action)
 }
 
 /// Clickable controls inside the full floating bar (`Capture`, `Start over`, `Solve`, `Settings`).
@@ -1688,7 +1812,7 @@ pub fn floating_tray_buttons(pbox: PanelBox) -> Vec<(PanelHit, Rect)> {
 
 /// Hit-test unified floating bar, screenshots stacked above it, and dynamic tray below it.
 #[allow(clippy::too_many_arguments)]
-pub fn floating_hit_test_state(
+pub fn floating_hit_test_with_action(
     canvas_w: u32,
     bar_y: i32,
     tray: Option<PanelBox>,
@@ -1698,8 +1822,7 @@ pub fn floating_hit_test_state(
     x: f32,
     y: f32,
     shot_count: usize,
-    processing: bool,
-    show_solve: bool,
+    action: FloatingBarAction,
 ) -> Option<PanelHit> {
     if menu_open {
         if let Some(pbox) = tray {
@@ -1711,7 +1834,7 @@ pub fn floating_hit_test_state(
             return Some(hit);
         }
     }
-    for (hit, rect) in floating_bar_buttons_for_state(canvas_w, bar_y, processing, show_solve) {
+    for (hit, rect) in floating_bar_buttons_for_action(canvas_w, bar_y, action) {
         if in_rect(rect, x, y) {
             return Some(hit);
         }
@@ -1757,8 +1880,13 @@ pub fn floating_hit_test(
     shot_count: usize,
     show_solve: bool,
 ) -> Option<PanelHit> {
-    floating_hit_test_state(
-        canvas_w, bar_y, tray, view_mode, pane, menu_open, x, y, shot_count, false, show_solve,
+    let action = if show_solve {
+        FloatingBarAction::Solve
+    } else {
+        FloatingBarAction::Hidden
+    };
+    floating_hit_test_with_action(
+        canvas_w, bar_y, tray, view_mode, pane, menu_open, x, y, shot_count, action,
     )
 }
 
@@ -1803,9 +1931,9 @@ fn sidebar_tab_rect(pbox: PanelBox, idx: usize) -> Rect {
 
 fn morph_menu_rect(pbox: PanelBox) -> Rect {
     Rect {
-        x: pbox.bx + pbox.w / 2 - 110,
+        x: pbox.bx + pbox.w / 2 - 122,
         y: pbox.footer_y - 206,
-        width: 220,
+        width: 244,
         height: 196,
     }
 }
@@ -1830,7 +1958,7 @@ fn draw_section_label(frame: &mut Canvas, tp: &mut TextPainter<'_>, text: &str, 
         Rect {
             x,
             y,
-            width: 220,
+            width: 440,
             height: 15,
         },
         Color::rgb(143, 143, 153),
@@ -2062,13 +2190,122 @@ fn draw_fact_row(
     );
 }
 
-fn general_api_key_row(px: i32, pw: u32) -> Rect {
+fn general_provider_row(px: i32, pw: u32) -> Rect {
     Rect {
         x: px,
-        y: 292 + 92,
+        y: 292,
         width: pw,
         height: 46,
     }
+}
+
+fn general_api_key_row(px: i32, pw: u32) -> Rect {
+    Rect {
+        x: px,
+        y: 292 + 136,
+        width: pw,
+        height: 46,
+    }
+}
+
+fn provider_openai_rect(row: Rect) -> Rect {
+    Rect {
+        x: row.x + row.width as i32 - 160,
+        y: row.y + 11,
+        width: 74,
+        height: 24,
+    }
+}
+
+fn provider_gemini_rect(row: Rect) -> Rect {
+    Rect {
+        x: row.x + row.width as i32 - 80,
+        y: row.y + 11,
+        width: 68,
+        height: 24,
+    }
+}
+
+fn draw_provider_row(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    row: Rect,
+    endpoint_host: &str,
+    hover: Option<(f32, f32)>,
+) {
+    draw_icon(
+        frame,
+        Icon::Settings,
+        (row.x + 16) as f32,
+        (row.y + 16) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215],
+    );
+    tp.draw(
+        frame,
+        "Provider",
+        12.0,
+        Weight::MEDIUM,
+        Rect {
+            x: row.x + 40,
+            y: row.y + 15,
+            width: 90,
+            height: 16,
+        },
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
+    );
+    draw_provider_pill(
+        frame,
+        tp,
+        provider_openai_rect(row),
+        "OpenAI",
+        endpoint_host == "api.openai.com",
+        hover,
+    );
+    draw_provider_pill(
+        frame,
+        tp,
+        provider_gemini_rect(row),
+        "Gemini",
+        endpoint_host == "generativelanguage.googleapis.com",
+        hover,
+    );
+}
+
+fn draw_provider_pill(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    rect: Rect,
+    label: &str,
+    active: bool,
+    hover: Option<(f32, f32)>,
+) {
+    let (bg, border) = match (active, contains(rect, hover)) {
+        (true, true) => ([167, 139, 250, 80], [167, 139, 250, 160]),
+        (true, false) => ([167, 139, 250, 56], [167, 139, 250, 120]),
+        (false, true) => ([255, 255, 255, 28], CARD_BORDER),
+        (false, false) => (KEYCAP_BG, CARD_BORDER),
+    };
+    fill_rounded_rect(frame, rect, 7.0, bg);
+    stroke_rounded_rect(frame, rect, 7.0, 1.0, border);
+    let inset = if label.len() > 5 { 13 } else { 14 };
+    tp.draw(
+        frame,
+        label,
+        11.0,
+        Weight::MEDIUM,
+        Rect {
+            x: rect.x + inset,
+            y: rect.y + 5,
+            width: rect.width.saturating_sub(16),
+            height: 15,
+        },
+        if active {
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
+        } else {
+            Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2])
+        },
+    );
 }
 
 fn paste_key_rect(row: Rect) -> Rect {
@@ -2153,7 +2390,7 @@ fn draw_api_key_row(
             11.0,
             Weight::MEDIUM,
             Rect {
-                x: clear.x + 12,
+                x: clear.x + 11,
                 y: clear.y + 5,
                 width: clear.width.saturating_sub(16),
                 height: 15,

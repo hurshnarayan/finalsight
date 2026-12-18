@@ -6,21 +6,29 @@
 
 - Added an experimental niri backend with a nonactivating Wayland overlay, in-memory capture, manual send, preview, scrolling, and clipboard copy.
 - Added an experimental Ubuntu GNOME Wayland backend with a keyboard-controlled XWayland overlay and in-memory ScreenCast portal capture.
+- Added Ubuntu `.deb` packages for ARM64 and AMD64. The package installs an app-menu launcher and keeps per-user settings in the XDG configuration directory.
 - Added manual API key management (`Paste key` / `Clear` in Settings → General on macOS, `set-key` / `clear-key` on Linux) persisted in `0600` `lens.key` while keeping `config.json`'s `apiKey` empty.
 - Scaffolded the Rust workspace, config schema, and mise and just tasks.
 - Documented the plan for macOS first and experimental Wayland second.
 - Added project engineering, testing, benchmarking and release standards.
 - Added build-channel reporting and a stable build check that rejects experimental binaries.
-- Added shared capture and overlay contracts. `lens --check` reports `no backend` until a backend is available.
+- Added shared capture and overlay contracts. `finalsight --check` reports `no backend` until a backend is available.
 - Added first-run JSON settings, default shortcuts and mock status in `--check`. Saved settings keep the API key placeholder empty.
 - Added an in-memory shot buffer with FIFO eviction, consecutive dedupe and a 700 ms send debounce.
 - Added macOS one-shot screen capture, native global shortcuts and a nonactivating status panel.
 - Added streaming inference, offline mock replies, an editable prompt and copying the last complete code block.
 - Added the translucent response panel with wheel scrolling, monospace code, numbered thumbnails and inference stats.
-- Added `.env.example`, `justfile` dotenv loading, optional `LENS_*` runtime config overrides, and [shortcuts.md](shortcuts.md).
+- Added `.env.example`, `justfile` dotenv loading, optional `FINALSIGHT_*` runtime config overrides, and [shortcuts.md](shortcuts.md).
 - Unified the main overlay into the notch-anchored panel (`MacOverlay`), porting Sizzie's 4-state floating pill (`Idle`, `Processing`, `Attention`, `DoneBulge`), frosted Morph Menu popover, Dedub/Hex-style 4-pane `Settings` view (`General`, `Appearance`, `Shortcuts`, `Privacy` persisted to `config.json`), high-contrast code cards, prominent labelled `Copy`/`Copied` and manual `Send` header pills, interactive thumbnail deletion + nonactivating QuickLook full-screen screenshot preview (`Prev`, `Next`, `Delete`, `Send All`), manual-only capture queueing on macOS, and cursor-following cue without stealing focus (`Shift+Option+X` hides immediately with no animation, interactive scroll mode enabled by default).
 
 ### Changed
+
+- The Ubuntu app enables its bundled Finalsight Cursor extension when the cue is on, so it keeps tracking across native Wayland apps.
+- GNOME opens the floating bar before screen-sharing permission. The first screenshot or Capture source in Settings opens the system picker.
+- Added GNOME portal shortcuts with actual key combinations in Settings. Hide clears Preview, Settings and the menu, then restores the solver on the next press. The cursor cue follows the pointer while the solver or Preview is visible.
+
+- Fixed GNOME pointer input after resizing the overlay or restoring click-through. Settings can change the shared source and persist appearance and cursor cue preferences.
+- Fixed Linux inference endpoint configuration: Linux builds load `FINALSIGHT_*` and legacy `LENS_*` values from `.env` beside `config.json` or the executable. Settings → General adds a **Provider** row with **OpenAI** and **Gemini** buttons that set the endpoint and model before you paste the key. Existing environment variables take priority.
 
 - Ported the current floating bar, animated answer tray, screenshot preview, and Settings to experimental GNOME Wayland. Added pointer controls, click-through, and inference cancellation.
 

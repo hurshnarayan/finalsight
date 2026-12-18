@@ -1,4 +1,4 @@
-//! Wayland capture backend for lens.
+//! Wayland capture backend for finalsight.
 
 #![cfg(target_os = "linux")]
 
@@ -9,10 +9,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
+use finalsight_core::{Capture, Error, MonitorId, Rect, Result, RgbaImage};
 use image::{ImageFormat, ImageReader, Limits};
-use lens_core::{Capture, Error, MonitorId, Rect, Result, RgbaImage};
 
-pub use portal::PortalCapture;
+pub use portal::{
+    PortalCapture, PortalIdentity, PortalProbe, PortalShortcut, PortalShortcutEvent,
+    PortalShortcuts,
+};
 
 const MAX_CAPTURE_BYTES: u64 = 128 * 1024 * 1024;
 

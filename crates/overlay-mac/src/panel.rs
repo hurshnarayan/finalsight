@@ -1,6 +1,6 @@
 use std::{cell::RefCell, ptr};
 
-use lens_core::{Error, Overlay, Result, RgbaImage};
+use finalsight_core::{Error, Overlay, Result, RgbaImage};
 use objc2::{
     define_class, msg_send, rc::Retained, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
 };
@@ -282,7 +282,7 @@ pub struct FloatingHudWindow {
 impl FloatingHudWindow {
     pub fn new_cursor(main: MainThreadMarker) -> Result<Self> {
         let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(120.0, 34.0));
-        let handles = create_focusless_panel(main, rect, POPUP_MENU_WINDOW_LEVEL + 1, true)?;
+        let handles = create_focusless_panel(main, rect, POPUP_MENU_WINDOW_LEVEL + 3, true)?;
         Ok(Self {
             panel: handles.panel,
             view: handles.view,
@@ -369,13 +369,41 @@ impl FloatingHudWindow {
         top_left_y: f64,
         content: &RgbaImage,
         scale: f64,
-    ) -> Result<()> {
+    ) -> Result<f64> {
         let size = upload_rgba_to_view_scaled(&self.view, content, scale, true)?;
         let rect = NSRect::new(NSPoint::new(top_left_x, top_left_y - size.height), size);
         self.panel.setAlphaValue(1.0);
-        self.panel.setFrame_display(rect, false);
+        if !self
+            .last_frame
+            .is_some_and(|prev| approx_eq_rect(prev, rect))
+        {
+            self.panel.setFrame_display(rect, false);
+            self.last_frame = Some(rect);
+        }
         self.panel.orderFrontRegardless();
-        Ok(())
+        Ok(size.height)
+    }
+
+    /// Reposition previously uploaded cursor cue without re-uploading pixels when image is unchanged.
+    /// Returns `false` if the panel is hidden or unframed and needs a full upload and show.
+    pub fn move_at_top_left(
+        &mut self,
+        top_left_x: f64,
+        top_left_y: f64,
+        logical_height: f64,
+    ) -> bool {
+        let Some(prev) = self.last_frame else {
+            return false;
+        };
+        if !self.panel.isVisible() || self.panel.alphaValue() < 0.99 {
+            return false;
+        }
+        let origin = NSPoint::new(top_left_x, top_left_y - logical_height);
+        if (prev.origin.x - origin.x).abs() >= 0.05 || (prev.origin.y - origin.y).abs() >= 0.05 {
+            self.panel.setFrameOrigin(origin);
+            self.last_frame = Some(NSRect::new(origin, prev.size));
+        }
+        true
     }
 
     pub fn hide(&mut self) {

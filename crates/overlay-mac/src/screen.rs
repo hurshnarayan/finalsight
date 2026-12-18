@@ -1,10 +1,10 @@
 //! macOS display, cursor, and hardware-notch geometry helpers.
 
-use lens_core::{Error, Result};
+use finalsight_core::{Error, Result};
 use objc2::rc::Retained;
-use objc2::MainThreadMarker;
+use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSEvent, NSScreen};
-use objc2_foundation::{NSPoint, NSRect};
+use objc2_foundation::{NSPoint, NSRect, NSString, NSUserDefaults};
 
 #[derive(Clone, Copy, Debug)]
 pub struct NotchMetrics {
@@ -24,6 +24,32 @@ pub struct ScreenMetrics {
 
 pub fn cursor_location() -> NSPoint {
     NSEvent::mouseLocation()
+}
+
+/// Read macOS Accessibility pointer magnification factor (`1.0` default up to `4.0`).
+pub fn cursor_scale_factor() -> f64 {
+    let suite = NSString::from_str("com.apple.universalaccess");
+    let key = NSString::from_str("mouseDriverCursorSize");
+    let Some(defaults) = NSUserDefaults::initWithSuiteName(NSUserDefaults::alloc(), Some(&suite))
+    else {
+        return 1.0;
+    };
+    let raw = defaults.doubleForKey(&key);
+    if raw.is_finite() && raw > 1.0 {
+        raw.clamp(1.0, 4.0)
+    } else {
+        1.0
+    }
+}
+
+/// Compute padded bottom-right `(dx, dy)` AppKit screen offset from pointer hotspot.
+pub fn cursor_cue_offset(cursor_scale: f64) -> (f64, f64) {
+    let scale = if cursor_scale.is_finite() {
+        cursor_scale.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    (18.0 * scale + 8.0, -(16.0 * scale + 8.0))
 }
 
 pub fn cursor_screen(main: MainThreadMarker) -> Result<ScreenMetrics> {

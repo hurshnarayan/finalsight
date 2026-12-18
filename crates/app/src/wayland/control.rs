@@ -5,7 +5,7 @@ use std::os::unix::fs::{FileTypeExt, OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::UnixDatagram;
 use std::path::{Path, PathBuf};
 
-use lens_core::{Error, Result};
+use finalsight_core::{Error, Result};
 
 const LOCK_EX: i32 = 2;
 const LOCK_NB: i32 = 4;
@@ -33,7 +33,7 @@ impl ControlSocket {
         if unsafe { flock(lock.as_raw_fd(), LOCK_EX | LOCK_NB) } != 0 {
             let error = io::Error::last_os_error();
             return Err(if error.kind() == io::ErrorKind::WouldBlock {
-                Error::new("lens is already running for this Wayland display")
+                Error::new("finalsight is already running for this Wayland display")
             } else {
                 socket_error(error)
             });
@@ -45,7 +45,7 @@ impl ControlSocket {
             }
             Ok(_) => {
                 return Err(Error::new(
-                    "The lens control socket path is occupied by a file",
+                    "The finalsight control socket path is occupied by a file",
                 ))
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -66,7 +66,7 @@ impl ControlSocket {
                 error.kind(),
                 io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
             ) {
-                Error::new("Start the experimental lens app in this Wayland session first")
+                Error::new("Start the experimental finalsight app in this Wayland session first")
             } else {
                 socket_error(error)
             }
@@ -94,7 +94,12 @@ fn socket_path() -> Result<PathBuf> {
     let name = Path::new(&display)
         .file_name()
         .ok_or_else(|| Error::new("WAYLAND_DISPLAY has no socket name"))?;
-    let mut socket = std::ffi::OsString::from("lens-");
+    let executable = std::env::current_exe().map_err(socket_error)?;
+    let mut socket = std::ffi::OsString::from(if super::is_packaged(&executable) {
+        "finalsight-dev-"
+    } else {
+        "finalsight-"
+    });
     socket.push(name);
     socket.push(".sock");
     Ok(dir.join(socket))

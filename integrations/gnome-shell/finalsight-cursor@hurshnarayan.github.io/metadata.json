@@ -1,0 +1,7 @@
+{
+  "uuid": "finalsight-cursor@hurshnarayan.github.io",
+  "name": "Finalsight Cursor",
+  "description": "Shares the current pointer position on the local session bus for Finalsight’s cursor cue.",
+  "shell-version": ["50"],
+  "url": "https://github.com/hurshnarayan/finalsight"
+}

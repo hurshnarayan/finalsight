@@ -1,3 +1,8 @@
+mod shortcuts;
+
+pub use shortcuts::{PortalIdentity, PortalShortcut, PortalShortcutEvent, PortalShortcuts};
+
+use std::cell::Cell;
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
@@ -5,20 +10,21 @@ use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::ptr::{null, null_mut, NonNull};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
+use finalsight_core::{Capture, Error, MonitorId, Rect, Result, RgbaImage};
 use image::ImageFormat;
-use lens_core::{Capture, Error, MonitorId, Rect, Result, RgbaImage};
 
 use crate::{executable, read_frame};
 
 const PORTAL: &CStr = c"org.freedesktop.portal.Desktop";
 const DESKTOP: &CStr = c"/org/freedesktop/portal/desktop";
 const SCREENCAST: &CStr = c"org.freedesktop.portal.ScreenCast";
+const WINDOW_SOURCE: u32 = 2;
 const FD_FOR_CHILD: c_int = 3;
 type Ptr = *mut c_void;
 
 pub struct PortalProbe {
-    bus: Bus,
     gst: PathBuf,
     timeout: PathBuf,
 }
@@ -26,11 +32,16 @@ pub struct PortalProbe {
 pub struct PortalCapture {
     session: Session,
     node: u32,
+    includes_overlay: bool,
     gst: PathBuf,
     timeout: PathBuf,
 }
 
 impl PortalCapture {
+    pub fn includes_overlay(&self) -> bool {
+        self.includes_overlay
+    }
+
     /// Check the portal and codecs without requesting permission or starting capture.
     pub fn probe() -> Result<PortalProbe> {
         let gst = executable("gst-launch-1.0")?;
@@ -65,49 +76,49 @@ impl PortalCapture {
                 "The ScreenCast portal exposes no monitor or window sources",
             ));
         }
-        Ok(PortalProbe { bus, gst, timeout })
+        Ok(PortalProbe { gst, timeout })
     }
 }
 
 impl PortalProbe {
-    /// Prompt once before browser use. A capture hotkey never opens a permission dialog.
-    pub fn authorize(self) -> Result<PortalCapture> {
-        let Self { bus, gst, timeout } = self;
-        let created = bus.request(c"CreateSession", "create", |token| {
-            format!("({{'handle_token': <'{token}'>, 'session_handle_token': <'lens_session'>}},)")
-        })?;
-        let handle = created.lookup(c"session_handle")?.string()?;
-        if !handle.starts_with("/org/freedesktop/portal/desktop/session/")
-            || !handle
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_'))
-        {
-            return Err(Error::new("The portal supplied an invalid session path"));
-        }
-        let session = Session {
-            bus,
-            path: CString::new(handle).map_err(portal_error)?,
-        };
-        session.bus.request(c"SelectSources", "select", |token| {
+    /// Open a new source while the caller retains any existing authorized capture.
+    pub fn authorize(&self) -> Result<PortalCapture> {
+        let context = Context::new()?;
+        context.with_default(|| PortalCapture::authorize(&context, self))
+    }
+}
+
+impl PortalCapture {
+    fn authorize(context: &Context, probe: &PortalProbe) -> Result<Self> {
+        let session = Session::create(context, SCREENCAST)?;
+        session.bus.request(context, SCREENCAST, c"SelectSources", |token| {
             format!("(objectpath '{}', {{'handle_token': <'{token}'>, 'types': <uint32 3>, 'multiple': <false>}})",
                 session.path.to_string_lossy())
         })?;
-        let started = session.bus.request(c"Start", "start", |token| {
-            format!(
-                "(objectpath '{}', '', {{'handle_token': <'{token}'>}})",
-                session.path.to_string_lossy()
-            )
-        })?;
+        let started = session
+            .bus
+            .request(context, SCREENCAST, c"Start", |token| {
+                format!(
+                    "(objectpath '{}', '', {{'handle_token': <'{token}'>}})",
+                    session.path.to_string_lossy()
+                )
+            })?;
         let streams = started.lookup(c"streams")?;
         if !streams.is(c"a(ua{sv})") {
             return Err(Error::new("The portal supplied an invalid stream list"));
         }
-        let node = streams.child(0)?.child(0)?.uint()?;
+        let stream = streams.child(0)?;
+        let node = stream.child(0)?.uint()?;
+        let source_type = stream
+            .child(1)?
+            .lookup(c"source_type")
+            .and_then(|value| value.uint());
         Ok(PortalCapture {
             session,
             node,
-            gst,
-            timeout,
+            includes_overlay: !matches!(source_type, Ok(WINDOW_SOURCE)),
+            gst: probe.gst.clone(),
+            timeout: probe.timeout.clone(),
         })
     }
 }
@@ -162,6 +173,27 @@ struct Session {
 }
 
 impl Session {
+    fn create(context: &Context, interface: &CStr) -> Result<Self> {
+        let bus = Bus::connect()?;
+        let created = bus.request(context, interface, c"CreateSession", |token| {
+            format!(
+                "({{'handle_token': <'{token}'>, 'session_handle_token': <'session_{token}'>}},)"
+            )
+        })?;
+        let handle = created.lookup(c"session_handle")?.string()?;
+        if !handle.starts_with("/org/freedesktop/portal/desktop/session/")
+            || !handle
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'_'))
+        {
+            return Err(Error::new("The portal supplied an invalid session path"));
+        }
+        Ok(Self {
+            bus,
+            path: CString::new(handle).map_err(portal_error)?,
+        })
+    }
+
     fn open_remote(&self) -> Result<OwnedFd> {
         let params = Variant::parse(&format!(
             "(objectpath '{}', @a{{sv}} {{}})",
@@ -277,10 +309,16 @@ impl Bus {
 
     fn request(
         &self,
+        context: &Context,
+        interface: &CStr,
         method: &CStr,
-        token: &str,
         args: impl FnOnce(&str) -> String,
     ) -> Result<Variant> {
+        static NEXT_REQUEST: AtomicU64 = AtomicU64::new(0);
+        let token = format!(
+            "finalsight_{}",
+            NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
+        );
         // SAFETY: The connection is registered with the session bus, so its unique name is live.
         let name = unsafe { CStr::from_ptr(g_dbus_connection_get_unique_name(self.0.raw())) }
             .to_string_lossy();
@@ -289,10 +327,9 @@ impl Bus {
             "/org/freedesktop/portal/desktop/request/{sender}/{token}"
         ))
         .map_err(portal_error)?;
-        let mut state = Response::new()?;
-        let data = std::ptr::addr_of_mut!(state).cast();
-        // SAFETY: The callbacks run on this thread's GLib context. The subscription is
-        // removed before state or path is dropped, including when the method fails.
+        let reply = Cell::new(None::<Variant>);
+        // SAFETY: reply stays on this thread until the subscription is removed. The context
+        // dispatches only on this thread, and the signal callback writes through Cell.
         let subscription = unsafe {
             g_dbus_connection_signal_subscribe(
                 self.0.raw(),
@@ -303,7 +340,7 @@ impl Bus {
                 null(),
                 0,
                 received,
-                data,
+                std::ptr::from_ref(&reply).cast_mut().cast(),
                 None,
             )
         };
@@ -312,36 +349,43 @@ impl Bus {
             id: subscription,
         };
         let actual = self
-            .call(DESKTOP, SCREENCAST, method, &args(token), c"(o)")?
+            .call(DESKTOP, interface, method, &args(&token), c"(o)")?
             .child(0)?
             .string()?;
         if actual.as_bytes() != path.as_bytes() {
-            return Err(Error::new(
-                "The ScreenCast portal returned an unexpected request path",
-            ));
+            return Err(Error::new("The portal returned an unexpected request path"));
         }
-        if state.reply.is_none() {
-            // SAFETY: Both callbacks execute on the capture thread's GLib loop. The timeout
-            // removes itself on expiry and is removed here when a portal reply arrives first.
-            unsafe {
-                let timer = g_timeout_add_seconds(120, expired, data);
-                g_main_loop_run(state.loop_.as_ptr());
-                if !state.timed_out {
-                    g_source_remove(timer);
-                }
+        let timed_out = Cell::new(false);
+        let _timeout = Timeout::attach(context, &timed_out)?;
+        let reply = loop {
+            if let Some(reply) = reply.take() {
+                break reply;
             }
-        }
-        let reply = state
-            .reply
-            .take()
-            .ok_or_else(|| Error::new("The GNOME share dialog timed out"))?;
+            if timed_out.get() || !context.iterate() {
+                let _ = self.call(
+                    &path,
+                    c"org.freedesktop.portal.Request",
+                    c"Close",
+                    "()",
+                    c"()",
+                );
+                return Err(Error::new(if timed_out.get() {
+                    "The GNOME permission dialog timed out"
+                } else {
+                    "The portal request was closed"
+                }));
+            }
+        };
         if !reply.is(c"(ua{sv})") {
-            return Err(Error::new(
-                "The ScreenCast portal returned an invalid response",
-            ));
+            return Err(Error::new("The portal returned an invalid response"));
         }
         if reply.child(0)?.uint()? != 0 {
-            return Err(Error::new("GNOME screen sharing was cancelled or denied"));
+            let message = if interface == SCREENCAST {
+                "GNOME screen sharing was cancelled or denied"
+            } else {
+                "GNOME shortcuts were cancelled or denied"
+            };
+            return Err(Error::new(message));
         }
         reply.child(1)
     }
@@ -351,6 +395,7 @@ struct Subscription<'a> {
     bus: &'a Bus,
     id: c_uint,
 }
+
 impl Drop for Subscription<'_> {
     fn drop(&mut self) {
         // SAFETY: The subscription was created on the current thread and the bus outlives it.
@@ -358,30 +403,100 @@ impl Drop for Subscription<'_> {
     }
 }
 
-struct Response {
-    loop_: NonNull<c_void>,
-    reply: Option<Variant>,
-    timed_out: bool,
+/// One GLib context per portal worker. Only its owning thread may dispatch.
+struct Context {
+    raw: NonNull<c_void>,
+    stopped: AtomicBool,
 }
 
-impl Response {
+// SAFETY: The GMainContext reference is thread-safe. Only the worker iterates it;
+// the shortcut handle can set stopped and call GLib's thread-safe wakeup.
+unsafe impl Send for Context {}
+// SAFETY: See the single-dispatch-thread invariant on Send.
+unsafe impl Sync for Context {}
+
+impl Context {
     fn new() -> Result<Self> {
-        // SAFETY: A null context selects the default GLib context, driven only here.
-        let loop_ = unsafe { g_main_loop_new(null_mut(), 0) };
-        let loop_ = NonNull::new(loop_)
-            .ok_or_else(|| Error::new("Could not create the portal event loop"))?;
+        // SAFETY: A successful call gives us an owned, private context.
+        let raw = NonNull::new(unsafe { g_main_context_new() })
+            .ok_or_else(|| Error::new("Could not create the portal event context"))?;
         Ok(Self {
-            loop_,
-            reply: None,
-            timed_out: false,
+            raw,
+            stopped: AtomicBool::new(false),
         })
+    }
+
+    fn with_default<T>(&self, run: impl FnOnce() -> T) -> T {
+        struct Reset<'a>(&'a Context);
+        impl Drop for Reset<'_> {
+            fn drop(&mut self) {
+                // SAFETY: The same thread pops the context it pushed.
+                unsafe { g_main_context_pop_thread_default(self.0.raw.as_ptr()) };
+            }
+        }
+        // SAFETY: This context is driven only by the calling thread.
+        unsafe { g_main_context_push_thread_default(self.raw.as_ptr()) };
+        let _reset = Reset(self);
+        run()
+    }
+
+    fn iterate(&self) -> bool {
+        if self.stopped.load(Ordering::Acquire) {
+            return false;
+        }
+        // SAFETY: The calling thread owns and drives this context.
+        unsafe { g_main_context_iteration(self.raw.as_ptr(), 1) };
+        !self.stopped.load(Ordering::Acquire)
+    }
+
+    fn stop(&self) {
+        self.stopped.store(true, Ordering::Release);
+        // SAFETY: GLib allows another thread to wake a live context.
+        unsafe { g_main_context_wakeup(self.raw.as_ptr()) };
     }
 }
 
-impl Drop for Response {
+impl Drop for Context {
     fn drop(&mut self) {
-        // SAFETY: Response owns one GMainLoop reference and its callbacks have been removed.
-        unsafe { g_main_loop_unref(self.loop_.as_ptr()) };
+        // SAFETY: Context owns one GMainContext reference.
+        unsafe { g_main_context_unref(self.raw.as_ptr()) };
+    }
+}
+
+struct Timeout<'a> {
+    source: NonNull<c_void>,
+    _expired: &'a Cell<bool>,
+}
+
+impl<'a> Timeout<'a> {
+    fn attach(context: &Context, expired: &'a Cell<bool>) -> Result<Self> {
+        // SAFETY: The source is attached only to this worker's context. Its callback
+        // flag outlives the source, which is destroyed before this scope ends.
+        unsafe {
+            let source = NonNull::new(g_timeout_source_new_seconds(120))
+                .ok_or_else(|| Error::new("Could not create the portal timeout"))?;
+            g_source_set_callback(
+                source.as_ptr(),
+                expire,
+                std::ptr::from_ref(expired).cast_mut().cast(),
+                None,
+            );
+            g_source_attach(source.as_ptr(), context.raw.as_ptr());
+            Ok(Self {
+                source,
+                _expired: expired,
+            })
+        }
+    }
+}
+
+impl Drop for Timeout<'_> {
+    fn drop(&mut self) {
+        // SAFETY: The flag is still live. Destroy detaches the source before releasing it.
+        unsafe {
+            g_source_destroy(self.source.as_ptr());
+            g_source_unref(self.source.as_ptr());
+        }
     }
 }
 
@@ -394,22 +509,17 @@ extern "C" fn received(
     value: Ptr,
     data: Ptr,
 ) {
-    // SAFETY: Bus::request keeps Response alive on this thread until unsubscribe. The
-    // signal's borrowed variant is retained before we return to GLib.
+    // SAFETY: Bus::request retains the callback cell until unsubscribe. The
+    // signal's borrowed variant is retained before returning to GLib.
     unsafe {
-        let state = &mut *data.cast::<Response>();
-        state.reply = NonNull::new(g_variant_ref(value)).map(Variant);
-        g_main_loop_quit(state.loop_.as_ptr());
+        let reply = &*data.cast::<Cell<Option<Variant>>>();
+        reply.set(NonNull::new(g_variant_ref(value)).map(Variant));
     }
 }
 
-extern "C" fn expired(data: Ptr) -> c_int {
-    // SAFETY: Bus::request owns the timeout and keeps its state alive until removal.
-    unsafe {
-        let state = &mut *data.cast::<Response>();
-        state.timed_out = true;
-        g_main_loop_quit(state.loop_.as_ptr());
-    }
+extern "C" fn expire(data: Ptr) -> c_int {
+    // SAFETY: Timeout keeps the callback cell alive until the source is removed.
+    unsafe { &*data.cast::<Cell<bool>>() }.set(true);
     0
 }
 
@@ -452,7 +562,7 @@ impl Variant {
         };
         NonNull::new(value)
             .map(Self)
-            .ok_or_else(|| Error::new("The ScreenCast portal omitted a response field"))
+            .ok_or_else(|| Error::new("The portal omitted a response field"))
     }
 
     fn lookup(&self, key: &CStr) -> Result<Self> {
@@ -500,12 +610,12 @@ impl Drop for Variant {
 }
 
 fn portal_error(error: impl std::fmt::Display) -> Error {
-    Error::new(format!("GNOME ScreenCast portal: {error}"))
+    Error::new(format!("GNOME desktop portal: {error}"))
 }
 
 fn gerror(error: *mut GError) -> Error {
     if error.is_null() {
-        return Error::new("GNOME ScreenCast portal failed");
+        return Error::new("GNOME desktop portal failed");
     }
     // SAFETY: The caller transfers a GError with a valid C message. Free it after copying.
     unsafe {
@@ -605,16 +715,22 @@ extern "C" {
     fn g_variant_get_uint32(variant: Ptr) -> u32;
     fn g_variant_get_handle(variant: Ptr) -> c_int;
     fn g_variant_get_string(variant: Ptr, len: *mut usize) -> *const c_char;
-    fn g_main_loop_new(context: Ptr, running: c_int) -> Ptr;
-    fn g_main_loop_run(loop_: Ptr);
-    fn g_main_loop_quit(loop_: Ptr);
-    fn g_main_loop_unref(loop_: Ptr);
-    fn g_timeout_add_seconds(
-        seconds: c_uint,
+    fn g_main_context_new() -> Ptr;
+    fn g_main_context_unref(context: Ptr);
+    fn g_main_context_push_thread_default(context: Ptr);
+    fn g_main_context_pop_thread_default(context: Ptr);
+    fn g_main_context_iteration(context: Ptr, may_block: c_int) -> c_int;
+    fn g_main_context_wakeup(context: Ptr);
+    fn g_timeout_source_new_seconds(seconds: c_uint) -> Ptr;
+    fn g_source_set_callback(
+        source: Ptr,
         callback: extern "C" fn(Ptr) -> c_int,
         data: Ptr,
-    ) -> c_uint;
-    fn g_source_remove(source: c_uint) -> c_int;
+        cleanup: Option<extern "C" fn(Ptr)>,
+    );
+    fn g_source_attach(source: Ptr, context: Ptr) -> c_uint;
+    fn g_source_destroy(source: Ptr);
+    fn g_source_unref(source: Ptr);
     fn g_error_free(error: *mut GError);
 }
 

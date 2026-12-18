@@ -5,7 +5,7 @@ use std::sync::{
 
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
-use lens_core::{Capture, Error, MonitorId, Rect, Result, RgbaImage};
+use finalsight_core::{Capture, Error, MonitorId, Rect, Result, RgbaImage};
 use objc2::{
     define_class, msg_send,
     rc::{autoreleasepool, Retained},
@@ -54,7 +54,7 @@ impl MacCapture {
 
     pub fn capability(self) -> &'static str {
         if !self.permission {
-            "Screen Recording permission is missing. Grant access in System Settings and relaunch lens."
+            "Screen Recording permission is missing. Grant access in System Settings and relaunch finalsight."
         } else if self.screenshot_manager {
             "SCScreenshotManager available"
         } else {
@@ -351,7 +351,7 @@ fn stream_frame(filter: &SCContentFilter, config: &SCStreamConfiguration) -> Res
     });
     // SAFETY: Initialize the freshly allocated output object before registering it as a delegate.
     let output: Retained<FrameOutput> = unsafe { msg_send![super(output), init] };
-    let queue = DispatchQueue::new("app.lens.one-frame", None);
+    let queue = DispatchQueue::new("app.finalsight.one-frame", None);
     let start = RcBlock::new(move |error: *mut NSError| {
         // SAFETY: The completion error is borrowed from ScreenCaptureKit for the duration of the callback.
         if let Some(error) = unsafe { error.as_ref() } {

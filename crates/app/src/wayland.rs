@@ -1,31 +1,47 @@
 mod control;
 mod floating;
+mod shortcuts;
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, SyncSender};
 use std::time::{Duration, Instant};
 
-use lens_capture_wayland::{PortalCapture, WaylandCapture};
-use lens_core::{
+use finalsight_capture_wayland::{
+    PortalCapture, PortalIdentity, PortalProbe, PortalShortcutEvent, PortalShortcuts,
+    WaylandCapture,
+};
+use finalsight_core::{
     encode_shot, hit_test_in, last_code_block, preview_hit_test, thumbnail_hit_in, AppendShot,
     Capture, Config, Error, FooterStatus, HudActivity, Inference, InferenceEvent, MonitorId,
     Overlay, PanelBox, PanelHit, PanelRenderFrame, PanelRenderer, PreviewHit, PreviewRenderer,
     Result, SettingsPane, ShotBuffer, UiSettingsSnapshot, ViewMode,
 };
-use lens_overlay_layer_shell::{
+use finalsight_overlay_layer_shell::{
     calloop::{channel, generic::Generic, EventLoop, Interest, Mode, PostAction},
     PointerInput, WaylandOverlay, WaylandSource,
 };
-use lens_overlay_x11::{PointerInput as XPointerInput, XwaylandOverlay};
+use finalsight_overlay_x11::{GnomePointer, PointerInput as XPointerInput, XwaylandOverlay};
 
 use self::{control::ControlSocket, floating::FloatingUi};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
+const PACKAGE_COMMAND: &str = "finalsight-dev";
+const CURSOR_EXTENSION: &str = "finalsight-cursor@hurshnarayan.github.io";
+
+#[derive(Clone, Copy)]
+enum Direction {
+    Left,
+    Down,
+    Up,
+    Right,
+}
 
 #[derive(Clone, Copy)]
 enum Action {
@@ -35,6 +51,10 @@ enum Action {
     Copy,
     Preview,
     PreviewControl(PreviewHit),
+    Navigate(Direction),
+    Dismiss,
+    Settings,
+    Show,
     ToggleVisibility,
     ToggleClickThrough,
     DropLast,
@@ -55,6 +75,13 @@ impl Action {
             b"preview-prev" => Self::PreviewControl(PreviewHit::Prev),
             b"preview-next" => Self::PreviewControl(PreviewHit::Next),
             b"preview-delete" => Self::PreviewControl(PreviewHit::Delete),
+            b"nav-left" => Self::Navigate(Direction::Left),
+            b"nav-down" => Self::Navigate(Direction::Down),
+            b"nav-up" => Self::Navigate(Direction::Up),
+            b"nav-right" => Self::Navigate(Direction::Right),
+            b"dismiss" => Self::Dismiss,
+            b"settings" => Self::Settings,
+            b"show" => Self::Show,
             b"hide" => Self::ToggleVisibility,
             b"click-through" => Self::ToggleClickThrough,
             b"drop-last" => Self::DropLast,
@@ -71,7 +98,14 @@ impl Action {
 enum Event {
     Action(Action),
     Capture(u64, Result<Vec<u8>>),
+    CaptureSource(Option<u64>, Result<bool>),
+    Shortcut(PortalShortcutEvent),
     Inference(u64, InferenceEvent),
+}
+
+enum CaptureRequest {
+    Grab(u64),
+    ChooseSource { capture_after: Option<u64> },
 }
 
 pub fn send_command(command: &OsStr) -> Result<()> {
@@ -85,19 +119,95 @@ pub fn send_command(command: &OsStr) -> Result<()> {
     Action::parse(command)
         .filter(|action| !matches!(action, Action::ReloadKey))
         .ok_or_else(|| {
-            Error::new("Use --check, capture, send, cancel, copy, preview, preview-prev, preview-next, preview-delete, hide, click-through, drop-last, reset, scroll-up, scroll-down, set-key, clear-key or quit")
+            Error::new("Use --check, capture, send, cancel, copy, preview, preview-prev, preview-next, preview-delete, settings, dismiss, nav-left, nav-down, nav-up, nav-right, hide, click-through, drop-last, reset, scroll-up, scroll-down, set-key, clear-key or quit")
         })?;
     ControlSocket::send(command)
 }
 
-fn config_path_for_cli() -> Result<PathBuf> {
-    std::env::current_exe()
-        .map(|exe| exe.with_file_name("config.json"))
-        .map_err(|error| wayland_error("Find lens executable", error))
+pub fn show_running() -> bool {
+    ControlSocket::send(b"show").is_ok()
+}
+
+pub fn config_path(executable: &Path) -> Result<PathBuf> {
+    let path = settings_path(
+        executable,
+        std::env::var_os("XDG_CONFIG_HOME").as_deref(),
+        std::env::var_os("HOME").as_deref(),
+    )?;
+    if is_packaged(executable) {
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path.parent().expect("settings path has a parent"))
+            .map_err(|error| wayland_error("Create the Finalsight settings directory", error))?;
+    }
+    Ok(path)
+}
+
+fn is_packaged(executable: &Path) -> bool {
+    executable.file_name() == Some(OsStr::new(PACKAGE_COMMAND))
+}
+
+fn settings_path(
+    executable: &Path,
+    xdg_home: Option<&OsStr>,
+    home: Option<&OsStr>,
+) -> Result<PathBuf> {
+    if !is_packaged(executable) {
+        return Ok(executable.with_file_name("config.json"));
+    }
+    let base = xdg_home
+        .map(Path::new)
+        .filter(|path| path.is_absolute())
+        .map(Path::to_owned)
+        .or_else(|| {
+            home.map(Path::new)
+                .filter(|path| path.is_absolute())
+                .map(|path| path.join(".config"))
+        })
+        .ok_or_else(|| {
+            Error::new(
+                "Set HOME or XDG_CONFIG_HOME to an absolute directory for Finalsight settings",
+            )
+        })?;
+    Ok(base.join(PACKAGE_COMMAND).join("config.json"))
+}
+
+#[cfg(test)]
+#[test]
+fn packaged_settings_use_xdg_and_portable_settings_stay_beside_the_binary() {
+    let package = Path::new("/usr/bin/finalsight-dev");
+    let home = Some(OsStr::new("/home/finalsight"));
+    assert_eq!(
+        settings_path(package, Some(OsStr::new("/tmp/config")), home).unwrap(),
+        Path::new("/tmp/config/finalsight-dev/config.json")
+    );
+    assert_eq!(
+        settings_path(package, Some(OsStr::new("relative")), home).unwrap(),
+        Path::new("/home/finalsight/.config/finalsight-dev/config.json")
+    );
+    assert!(settings_path(package, None, None).is_err());
+    assert_eq!(
+        settings_path(Path::new("/tmp/finalsight"), None, None).unwrap(),
+        Path::new("/tmp/config.json")
+    );
+}
+
+/// Load supported keys from `.env` beside `config.json` or the executable.
+/// Real environment variables take priority over file values.
+pub fn apply_dotenv(config_path: &Path) {
+    let mut paths = vec![config_path.with_file_name(".env")];
+    if let Ok(exe) = std::env::current_exe() {
+        let candidate = exe.with_file_name(".env");
+        if !paths.contains(&candidate) {
+            paths.push(candidate);
+        }
+    }
+    finalsight_core::apply_dotenv_files(&paths);
 }
 
 fn set_key_command() -> Result<()> {
-    let config_path = config_path_for_cli()?;
+    let config_path = crate::config_path()?;
     let mut config = Config::load(&config_path)?;
     let raw = if !io::stdin().is_terminal() {
         let mut buf = String::new();
@@ -106,7 +216,7 @@ fn set_key_command() -> Result<()> {
             .read_to_string(&mut buf)
             .map_err(|error| wayland_error("Read API key from stdin", error))?;
         buf
-    } else if let Some(text) = lens_overlay_x11::paste_text()
+    } else if let Some(text) = finalsight_overlay_x11::paste_text()
         .ok()
         .filter(|text| !text.trim().is_empty())
     {
@@ -130,7 +240,7 @@ fn set_key_command() -> Result<()> {
 }
 
 fn clear_key_command() -> Result<()> {
-    let config_path = config_path_for_cli()?;
+    let config_path = crate::config_path()?;
     let mut config = Config::load(&config_path)?;
     config.clear_manual_api_key(&config_path)?;
     let _ = ControlSocket::send(b"reload-key");
@@ -164,11 +274,56 @@ enum CaptureBackend {
     Portal,
 }
 
+enum CaptureSession {
+    Grim(WaylandCapture, MonitorId),
+    Portal {
+        probe: Result<PortalProbe>,
+        capture: Option<PortalCapture>,
+    },
+}
+
 impl CaptureBackend {
-    fn open(self) -> Result<(Box<dyn Capture>, MonitorId)> {
+    fn open(self) -> CaptureSession {
         match self {
-            Self::Grim(capture, monitor) => Ok((Box::new(capture), monitor)),
-            Self::Portal => Ok((Box::new(PortalCapture::probe()?.authorize()?), MonitorId(0))),
+            Self::Grim(capture, monitor) => CaptureSession::Grim(capture, monitor),
+            Self::Portal => CaptureSession::Portal {
+                probe: PortalCapture::probe(),
+                capture: None,
+            },
+        }
+    }
+}
+
+impl CaptureSession {
+    fn handle(&mut self, request: CaptureRequest) -> Event {
+        match request {
+            CaptureRequest::Grab(revision) => {
+                let frame = match self {
+                    Self::Grim(capture, monitor) => capture.grab(*monitor, None),
+                    Self::Portal { capture, .. } => capture
+                        .as_ref()
+                        .ok_or_else(|| Error::new("Choose a GNOME capture source first"))
+                        .and_then(|capture| capture.grab(MonitorId(0), None)),
+                };
+                Event::Capture(revision, frame.and_then(encode_shot))
+            }
+            CaptureRequest::ChooseSource { capture_after } => Event::CaptureSource(
+                capture_after,
+                match self {
+                    Self::Portal { probe, capture } => probe
+                        .as_ref()
+                        .map_err(|error| Error::new(error.to_string()))
+                        .and_then(PortalProbe::authorize)
+                        .map(|replacement| {
+                            let includes_overlay = replacement.includes_overlay();
+                            *capture = Some(replacement);
+                            includes_overlay
+                        }),
+                    Self::Grim(_, _) => Err(Error::new(
+                        "niri capture uses the output selected at launch",
+                    )),
+                },
+            ),
         }
     }
 }
@@ -182,13 +337,88 @@ fn is_gnome_wayland() -> bool {
         })
 }
 
-pub fn run(config: Config, check: bool) -> Result<()> {
+fn gnome_cursor(cursor_enabled: bool) -> Option<GnomePointer> {
+    GnomePointer::connect().or_else(|| {
+        if !cursor_enabled || !std::env::current_exe().is_ok_and(|exe| is_packaged(&exe)) {
+            return None;
+        }
+        let setting = |key| {
+            let output = Command::new("/usr/bin/gsettings")
+                .args(["get", "org.gnome.shell", key])
+                .stderr(Stdio::null())
+                .output()
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            String::from_utf8(output.stdout).ok()
+        };
+        if setting("disable-user-extensions")?.trim() != "false"
+            || setting("disabled-extensions")?
+                .split('\'')
+                .any(|uuid| uuid == CURSOR_EXTENSION)
+        {
+            return None;
+        }
+
+        // Shell owns the enabled-extension list and only enables known extensions.
+        let enabled = Command::new("/usr/bin/gdbus")
+            .args([
+                "call",
+                "--session",
+                "--timeout",
+                "2",
+                "--dest",
+                "org.gnome.Shell.Extensions",
+                "--object-path",
+                "/org/gnome/Shell/Extensions",
+                "--method",
+                "org.gnome.Shell.Extensions.EnableExtension",
+                CURSOR_EXTENSION,
+            ])
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !enabled.status.success() || enabled.stdout.trim_ascii() != b"(true,)" {
+            return None;
+        }
+
+        // Extension initialization can finish after EnableExtension returns.
+        let ready = Command::new("/usr/bin/gdbus")
+            .args([
+                "wait",
+                "--session",
+                "--timeout",
+                "2",
+                "io.github.hurshnarayan.Finalsight.Cursor",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .ok()?;
+        if !ready.success() {
+            return None;
+        }
+        GnomePointer::connect()
+    })
+}
+
+pub fn run(config: Config, check: bool, show_on_start: bool) -> Result<()> {
     if is_gnome_wayland() {
         let overlay = XwaylandOverlay::connect()?;
         println!("backend: GNOME Wayland (experimental)");
         println!("overlay: nonactivating XWayland floating bar with optional click-through");
         println!("capture: GNOME ScreenCast portal + one PipeWire frame per capture");
         if check {
+            if GnomePointer::connect().is_some() {
+                println!("cursor cue: GNOME Shell pointer tracking available");
+            } else {
+                println!("cursor cue: Finalsight Cursor GNOME Shell extension inactive");
+            }
+            match PortalShortcuts::probe() {
+                Ok(()) => println!("hotkeys: GNOME GlobalShortcuts portal"),
+                Err(error) => println!("hotkeys: use GNOME custom shortcuts ({error})"),
+            }
             return PortalCapture::probe().map(|_| ());
         }
         run_desktop(
@@ -196,13 +426,14 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             DesktopOverlay::Gnome(Box::new(overlay)),
             None,
             CaptureBackend::Portal,
+            show_on_start,
         )
     } else {
-        run_niri(config, check)
+        run_niri(config, check, show_on_start)
     }
 }
 
-fn run_niri(config: Config, check: bool) -> Result<()> {
+fn run_niri(config: Config, check: bool, show_on_start: bool) -> Result<()> {
     let output = focused_output()?;
     let (overlay, source) = WaylandOverlay::connect(&output)?;
     let monitor = overlay.monitor();
@@ -221,7 +452,7 @@ fn run_niri(config: Config, check: bool) -> Result<()> {
         Err(error) => println!("capture: {error}"),
     }
     println!("capture exclusion: configure niri's screen-capture hide rule before use");
-    println!("hotkeys: niri bindings to the lens control socket");
+    println!("hotkeys: niri bindings to the finalsight control socket");
     if !overlay.clipboard_supported() {
         println!("clipboard: Wayland data control unavailable");
     }
@@ -233,6 +464,7 @@ fn run_niri(config: Config, check: bool) -> Result<()> {
         DesktopOverlay::Niri(Box::new(overlay)),
         Some(source),
         CaptureBackend::Grim(capture?, monitor),
+        show_on_start,
     )
 }
 
@@ -241,9 +473,10 @@ fn run_desktop(
     overlay: DesktopOverlay,
     source: Option<WaylandSource<WaylandOverlay>>,
     capture: CaptureBackend,
+    show_on_start: bool,
 ) -> Result<()> {
-    let executable =
-        std::env::current_exe().map_err(|err| wayland_error("Find lens executable", err))?;
+    let config_path = crate::config_path()?;
+    let prompt_path = config_path.with_file_name("system_prompt.txt");
     let (_control, socket) = ControlSocket::bind()?;
     let mut loop_ =
         EventLoop::<Session>::try_new().map_err(|err| wayland_error("Open event loop", err))?;
@@ -283,7 +516,7 @@ fn run_desktop(
                 }
             },
         )
-        .map_err(|err| wayland_error("Register lens control socket", err))?;
+        .map_err(|err| wayland_error("Register finalsight control socket", err))?;
 
     let (send_event, receive_event) = channel::channel();
     handle
@@ -294,51 +527,76 @@ fn run_desktop(
         })
         .map_err(|err| wayland_error("Register worker events", err))?;
 
+    let gnome = matches!(overlay, DesktopOverlay::Gnome(_));
+    let _portal_identity = if gnome {
+        let id = if std::env::current_exe().is_ok_and(|exe| is_packaged(&exe)) {
+            PACKAGE_COMMAND
+        } else {
+            "finalsight"
+        };
+        match PortalIdentity::register(id) {
+            Ok(identity) => Some(identity),
+            Err(error) => {
+                eprintln!("finalsight: {error}");
+                None
+            }
+        }
+    } else {
+        None
+    };
     let (send_capture, receive_capture) = mpsc::sync_channel(1);
-    let (send_ready, receive_ready) = mpsc::sync_channel(1);
     let capture_event = send_event.clone();
     let capture_worker = std::thread::Builder::new()
-        .name("lens-wayland-capture".into())
+        .name("finalsight-wayland-capture".into())
         .spawn(move || {
-            let (capture, monitor) = match capture.open() {
-                Ok(capture) => capture,
-                Err(error) => {
-                    let _ = send_ready.send(Err(error));
-                    return;
-                }
-            };
-            if send_ready.send(Ok(())).is_err() {
-                return;
-            }
-            while let Ok(revision) = receive_capture.recv() {
-                let jpeg = capture.grab(monitor, None).and_then(encode_shot);
-                if capture_event.send(Event::Capture(revision, jpeg)).is_err() {
+            let mut capture = capture.open();
+            while let Ok(request) = receive_capture.recv() {
+                if capture_event.send(capture.handle(request)).is_err() {
                     break;
                 }
             }
         })
         .map_err(|err| wayland_error("Start Wayland capture worker", err))?;
 
-    if matches!(overlay, DesktopOverlay::Gnome(_)) {
-        println!("Choose the browser window or monitor in the GNOME share dialog before entering fullscreen.");
-    }
-    receive_ready
-        .recv()
-        .map_err(|err| wayland_error("Wait for capture permissions", err))??;
+    let shortcut_worker = if gnome {
+        let sender = send_event.clone();
+        match PortalShortcuts::start(shortcuts::bindings(&config.hotkeys), move |event| {
+            let _ = sender.send(Event::Shortcut(event));
+        }) {
+            Ok(worker) => Some(worker),
+            Err(error) => {
+                let _ = send_event.send(Event::Shortcut(PortalShortcutEvent::Unavailable(error)));
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let session = Session::new(
         config,
-        executable.with_file_name("config.json"),
-        executable.with_file_name("system_prompt.txt"),
+        config_path,
+        prompt_path,
         overlay,
         send_capture,
         send_event,
     );
-    let result = session.and_then(|mut session| drive(&mut loop_, &mut session));
+    let mut choosing_source = false;
+    let result = session.and_then(|mut session| {
+        if show_on_start || gnome {
+            session.action(Action::Show)?;
+        }
+        let result = drive(&mut loop_, &mut session);
+        choosing_source = session.choosing_source;
+        result
+    });
     drop(loop_);
-    capture_worker
-        .join()
-        .map_err(|_| Error::new("The Wayland capture worker stopped unexpectedly"))?;
+    drop(shortcut_worker);
+    if !choosing_source {
+        capture_worker
+            .join()
+            .map_err(|_| Error::new("The Wayland capture worker stopped unexpectedly"))?;
+    }
     result
 }
 
@@ -388,7 +646,9 @@ fn drive(loop_: &mut EventLoop<Session>, session: &mut Session) -> Result<()> {
         if let Some(ui) = &mut session.floating {
             session.dirty |= ui.tick(now);
         }
-        let redraw = session.visible && (std::mem::take(&mut session.dirty) || animation_due);
+        let redraw = session.visible
+            && !session.presentation_suspended()
+            && (session.dirty || animation_due);
         if redraw {
             session.draw(now)?;
         }
@@ -415,6 +675,7 @@ struct Session {
     preview: PreviewRenderer,
     preview_index: Option<usize>,
     hover: Option<(f32, f32)>,
+    settings_pane: SettingsPane,
     config: Config,
     config_path: PathBuf,
     prompt_path: PathBuf,
@@ -422,9 +683,11 @@ struct Session {
     shots: ShotBuffer,
     inference: Result<Inference>,
     send_event: channel::Sender<Event>,
-    send_capture: SyncSender<u64>,
+    send_capture: SyncSender<CaptureRequest>,
     events: VecDeque<Event>,
     capture_pending: bool,
+    portal_source: Option<bool>,
+    choosing_source: bool,
     capture_revision: u64,
     revision: u64,
     answer: String,
@@ -443,7 +706,7 @@ impl Session {
         config_path: PathBuf,
         prompt_path: PathBuf,
         overlay: DesktopOverlay,
-        send_capture: SyncSender<u64>,
+        send_capture: SyncSender<CaptureRequest>,
         send_event: channel::Sender<Event>,
     ) -> Result<Self> {
         let mut renderer = PanelRenderer::new(config.font_size, config.opacity)?;
@@ -451,7 +714,11 @@ impl Session {
         let shots = ShotBuffer::new(config.max_shots)?;
         let inference = Inference::new(&config, prompt_path.clone());
         let floating = match &overlay {
-            DesktopOverlay::Gnome(overlay) => Some(FloatingUi::new(overlay.screen_size()?)),
+            DesktopOverlay::Gnome(overlay) => Some(FloatingUi::new(
+                overlay.screen_size()?,
+                config.cursor_cue,
+                gnome_cursor(config.cursor_cue),
+            )),
             DesktopOverlay::Niri(_) => None,
         };
         let settings = UiSettingsSnapshot {
@@ -460,7 +727,7 @@ impl Session {
             } else {
                 config.model.clone()
             },
-            endpoint_host: String::new(),
+            endpoint_host: config.endpoint_host(),
             api_key_status: config.api_key_status().into(),
             has_manual_api_key: config.has_manual_api_key(),
             capture_window_bounds: false,
@@ -469,7 +736,8 @@ impl Session {
             font_size: config.font_size,
             opacity: config.opacity,
             log_to_disk: false,
-            cursor_cue_enabled: floating.is_some(),
+            cursor_cue_enabled: floating.as_ref().is_some_and(FloatingUi::cursor_available)
+                && config.cursor_cue,
             hover_notch_enabled: false,
             capture_capability: if floating.is_some() {
                 "GNOME ScreenCast"
@@ -477,7 +745,9 @@ impl Session {
                 "grim"
             }
             .into(),
-            gnome_portal: floating.is_some(),
+            gnome_shortcuts: floating.is_some().then(|| {
+                shortcuts::display(&config.hotkeys, "Waiting for GNOME · suggested keys", None)
+            }),
             hotkeys: config.hotkeys.clone(),
         };
         Ok(Self {
@@ -487,6 +757,7 @@ impl Session {
             preview: PreviewRenderer::new()?,
             preview_index: None,
             hover: None,
+            settings_pane: SettingsPane::General,
             config,
             config_path,
             prompt_path,
@@ -497,6 +768,8 @@ impl Session {
             send_capture,
             events: VecDeque::new(),
             capture_pending: false,
+            portal_source: None,
+            choosing_source: false,
             capture_revision: 0,
             revision: 0,
             answer: String::new(),
@@ -511,6 +784,9 @@ impl Session {
     }
 
     fn wake_after(&self, now: Instant) -> Option<Duration> {
+        if self.presentation_suspended() {
+            return None;
+        }
         self.floating
             .as_ref()
             .filter(|_| self.visible)
@@ -528,6 +804,7 @@ impl Session {
     }
 
     fn draw(&mut self, now: Instant) -> Result<()> {
+        let scene_changed = std::mem::take(&mut self.dirty);
         let has_answer = self.has_answer();
         let activity = if self.capture_pending {
             HudActivity::Capturing
@@ -541,24 +818,33 @@ impl Session {
                     .toast
                     .as_ref()
                     .is_some_and(|(_, activity, _)| *activity == HudActivity::Done);
+                let feedback = ui.toast.as_ref().and_then(|(message, activity, _)| {
+                    (*activity == HudActivity::Error).then_some(message.as_str())
+                });
                 let frame = self.renderer.render_settings_window_premultiplied(
                     pane,
                     &self.settings,
                     self.hover,
                     saved,
+                    feedback,
                 )?;
-                return ui.draw_centered(overlay, &frame, self.click_through);
+                ui.hide_cursor()?;
+                return ui.draw_centered(overlay, &frame);
             }
             if let Some(index) = self.preview_index {
-                let (width, height) = ui.screen;
-                let frame = self.preview.render_premultiplied(
-                    width,
-                    height,
-                    &self.shots,
-                    index,
-                    self.hover,
-                )?;
-                return ui.draw_centered(overlay, &frame, self.click_through);
+                if scene_changed {
+                    let (width, height) = ui.screen;
+                    let frame = self.preview.render_premultiplied(
+                        width,
+                        height,
+                        &self.shots,
+                        index,
+                        self.hover,
+                    )?;
+                    ui.draw_centered(overlay, &frame)?;
+                }
+                ui.step_preview_cursor(activity, now, scene_changed);
+                return Ok(());
             }
             let footer = FooterStatus {
                 shot_count: self.shots.shots().len(),
@@ -593,6 +879,7 @@ impl Session {
                     toast_activity: None,
                 },
                 has_answer,
+                scene_changed,
                 now,
             );
         }
@@ -644,26 +931,75 @@ impl Session {
                         Ok(jpeg) => match self.shots.append(jpeg, Instant::now()) {
                             AppendShot::Added => {
                                 self.invalidate_answer();
+                                let count = self.shots.shots().len();
                                 self.notice =
                                     "Screenshot ready. Select Send to generate an answer.".into();
-                                self.toast("Screenshot ready", HudActivity::Idle);
+                                self.toast(
+                                    format!("Shot {count} captured"),
+                                    HudActivity::Capturing,
+                                );
                             }
                             AppendShot::Duplicate => {
                                 if self.answer.is_empty() && !self.activity.is_processing() {
                                     self.notice = "Screenshot already captured.".into();
-                                    self.toast("Already captured", HudActivity::Idle);
                                 }
+                                self.toast("Already captured", HudActivity::Error);
                             }
                         },
                         Err(error) => self.set_error(error),
                     }
                 }
             }
+            Event::CaptureSource(capture_after, result) => {
+                self.choosing_source = false;
+                match result {
+                    Ok(includes_panel) => {
+                        self.portal_source = Some(includes_panel);
+                        if let Some(revision) = capture_after {
+                            if revision == self.capture_revision {
+                                self.request_frame()?;
+                            }
+                        } else {
+                            self.toast("Capture source ready", HudActivity::Done);
+                        }
+                    }
+                    Err(error) => self.settings_feedback(error.to_string()),
+                }
+            }
+            Event::Shortcut(PortalShortcutEvent::Activated(id)) => {
+                if let Some(action) = Action::parse(id.as_bytes()) {
+                    return self.action(action);
+                }
+            }
+            Event::Shortcut(PortalShortcutEvent::Bindings(keys)) => {
+                let status = if keys.is_empty() {
+                    "No GNOME shortcuts assigned"
+                } else {
+                    "GNOME global shortcuts"
+                };
+                self.settings.gnome_shortcuts = Some(shortcuts::display(
+                    &self.config.hotkeys,
+                    status,
+                    Some(&keys),
+                ));
+            }
+            Event::Shortcut(PortalShortcutEvent::Unavailable(error)) => {
+                eprintln!("finalsight: {error}");
+                self.settings.gnome_shortcuts = Some(shortcuts::display(
+                    &self.config.hotkeys,
+                    "Suggested keys · set in Ubuntu Settings",
+                    None,
+                ));
+            }
             Event::Inference(revision, event) if revision == self.revision => match event {
                 InferenceEvent::Delta(text) => {
                     self.answer.push_str(&text);
                     self.notice.clear();
                     self.activity = HudActivity::Inferring;
+                    if self.floating.is_some() {
+                        // The animation loop paints streaming chunks together.
+                        return Ok(());
+                    }
                 }
                 InferenceEvent::Finished { tokens, elapsed } => {
                     self.finished = Some((elapsed, tokens));
@@ -680,6 +1016,9 @@ impl Session {
     fn action(&mut self, action: Action) -> Result<()> {
         match action {
             Action::Capture => {
+                if self.choosing_source {
+                    return Ok(());
+                }
                 if self.floating.is_some() && self.activity.is_inferring() {
                     self.toast("Cancel inference first", HudActivity::Error);
                     self.dirty = true;
@@ -688,18 +1027,17 @@ impl Session {
                 self.visible = true;
                 self.open_solver();
                 if !self.capture_pending {
-                    match self.send_capture.try_send(self.capture_revision) {
-                        Ok(()) => {
-                            self.capture_pending = true;
-                            self.toast("Capturing", HudActivity::Capturing);
-                        }
-                        Err(_) => {
-                            self.set_error(Error::new("The Wayland capture worker is unavailable"))
-                        }
+                    if self.floating.is_some() && self.portal_source.is_none() {
+                        self.choose_source(Some(self.capture_revision))?;
+                    } else {
+                        self.request_frame()?;
                     }
                 }
             }
             Action::Send => {
+                if self.choosing_source {
+                    return Ok(());
+                }
                 if self.floating.is_some() && self.activity.is_inferring() {
                     return Ok(());
                 }
@@ -727,6 +1065,8 @@ impl Session {
                         }
                         Err(error) => self.set_error(error),
                     }
+                } else if self.floating.is_some() {
+                    self.toast("Capture a shot first", HudActivity::Error);
                 } else {
                     self.set_error(Error::new("Capture a screenshot before sending"));
                 }
@@ -753,8 +1093,11 @@ impl Session {
                         }
                         Err(error) => self.set_error(error),
                     }
-                } else if self.answer.is_empty() && !self.activity.is_processing() {
-                    self.notice = "No complete code block to copy.".into();
+                } else if !self.activity.is_processing() {
+                    if self.answer.is_empty() && self.floating.is_none() {
+                        self.notice = "No complete code block to copy.".into();
+                    }
+                    self.toast("No solution to copy yet", HudActivity::Error);
                 }
             }
             Action::Preview => {
@@ -764,14 +1107,30 @@ impl Session {
                     self.open_solver();
                     self.visible = true;
                     self.preview_index = Some(self.shots.shots().len() - 1);
+                } else if self.floating.is_some() {
+                    self.visible = true;
+                    self.toast("Capture a shot first", HudActivity::Error);
                 }
             }
             Action::PreviewControl(hit) => return self.preview_action(hit),
-            Action::ToggleVisibility => {
-                self.visible = !self.visible;
+            Action::Navigate(direction) => return self.navigate(direction),
+            Action::Dismiss => self.open_solver(),
+            Action::Settings => {
+                self.open_solver();
+                if self.floating.is_some() {
+                    self.visible = true;
+                    self.floating_control(PanelHit::OpenSettings)?;
+                }
+            }
+            Action::Show | Action::ToggleVisibility => {
+                self.visible = matches!(action, Action::Show) || !self.visible;
+                if matches!(action, Action::Show) && self.floating.is_some() {
+                    self.click_through = false;
+                }
                 if !self.visible {
-                    self.hover = None;
+                    self.open_solver();
                     if let Some(ui) = &mut self.floating {
+                        ui.copied_until = None;
                         ui.hide()?;
                     }
                     self.overlay.renderer_overlay().hide()?;
@@ -784,7 +1143,19 @@ impl Session {
             Action::ToggleClickThrough => {
                 self.click_through = !self.click_through;
                 self.hover = None;
-                if self.floating.is_none() {
+                if self.floating.is_some() {
+                    if self.click_through {
+                        if let Some(ui) = &mut self.floating {
+                            ui.menu_open = false;
+                        }
+                    }
+                    let label = if self.click_through {
+                        "Click-through on"
+                    } else {
+                        "Scroll mode"
+                    };
+                    self.toast(label, HudActivity::Capturing);
+                } else {
                     self.overlay
                         .renderer_overlay()
                         .set_click_through(self.click_through)?;
@@ -793,17 +1164,23 @@ impl Session {
             Action::DropLast => {
                 if self.shots.drop_last(Instant::now()) {
                     self.after_edit();
+                    self.toast("Dropped last shot", HudActivity::Done);
                 }
             }
             Action::Reset => {
+                self.open_solver();
                 self.shots.clear();
                 self.capture_revision = self.capture_revision.wrapping_add(1);
                 self.after_edit();
+                self.toast("Started over · Cleared", HudActivity::Done);
             }
             Action::Scroll(delta)
                 if self.preview_index.is_none()
                     && self.visible
-                    && self.floating.as_ref().map_or(true, |ui| ui.pane.is_none()) =>
+                    && self
+                        .floating
+                        .as_ref()
+                        .map_or(true, |ui| ui.pane.is_none() && !ui.menu_open) =>
             {
                 self.dirty |= self.renderer.scroll(delta);
                 return Ok(());
@@ -813,6 +1190,9 @@ impl Session {
                 self.reload_key();
             }
             Action::Quit => {
+                if let Some(ui) = &mut self.floating {
+                    ui.hide()?;
+                }
                 self.overlay.renderer_overlay().hide()?;
                 self.quit = true;
             }
@@ -822,7 +1202,7 @@ impl Session {
     }
 
     fn hover(&mut self, position: Option<(f32, f32)>) {
-        if self.click_through || !self.visible {
+        if !self.pointer_enabled() {
             return;
         }
         let count = self.shots.shots().len();
@@ -841,7 +1221,7 @@ impl Session {
     }
 
     fn click(&mut self, x: f32, y: f32) -> Result<()> {
-        if self.click_through || !self.visible {
+        if !self.pointer_enabled() {
             return Ok(());
         }
         let count = self.shots.shots().len();
@@ -867,6 +1247,7 @@ impl Session {
                 Some(PanelHit::DeleteShot(index)) => {
                     if self.shots.remove_at(index, Instant::now()) {
                         self.after_edit();
+                        self.toast(format!("Removed #{}", index + 1), HudActivity::Done);
                     }
                 }
                 Some(hit) if self.floating.is_some() => self.floating_control(hit)?,
@@ -889,9 +1270,7 @@ impl Session {
             PreviewHit::Delete => {
                 if self.shots.remove_at(index, Instant::now()) {
                     self.after_edit();
-                    if self.floating.is_some() && count > 1 {
-                        self.preview_index = Some(index.min(count - 2));
-                    }
+                    self.toast(format!("Removed #{}", index + 1), HudActivity::Done);
                 }
             }
             PreviewHit::SendAll => return self.action(Action::Send),
@@ -902,10 +1281,113 @@ impl Session {
         Ok(())
     }
 
+    fn navigate(&mut self, direction: Direction) -> Result<()> {
+        if !self.visible || self.choosing_source {
+            return Ok(());
+        }
+        let backwards = matches!(direction, Direction::Left | Direction::Up);
+        if self.preview_index.is_some() {
+            return self.preview_action(if backwards {
+                PreviewHit::Prev
+            } else {
+                PreviewHit::Next
+            });
+        }
+        if let Some(ui) = &mut self.floating {
+            if let Some(pane) = ui.pane {
+                let panes = SettingsPane::ALL;
+                let index = panes
+                    .iter()
+                    .position(|&candidate| candidate == pane)
+                    .unwrap_or(0);
+                if index == 0 && matches!(direction, Direction::Left) {
+                    self.open_solver();
+                } else {
+                    let offset = if backwards { panes.len() - 1 } else { 1 };
+                    self.settings_pane = panes[(index + offset) % panes.len()];
+                    ui.pane = Some(self.settings_pane);
+                    self.hover = None;
+                }
+                self.dirty = true;
+                return Ok(());
+            }
+            if matches!(direction, Direction::Left) && ui.menu_open {
+                ui.menu_open = false;
+                self.dirty = true;
+                return Ok(());
+            }
+        }
+        match direction {
+            Direction::Up => self.action(Action::Scroll(-72.0)),
+            Direction::Down => self.action(Action::Scroll(72.0)),
+            Direction::Right => self.action(Action::Preview),
+            Direction::Left => Ok(()),
+        }
+    }
+
+    fn pointer_enabled(&self) -> bool {
+        self.visible
+            && !self.presentation_suspended()
+            && (!self.click_through
+                || self
+                    .floating
+                    .as_ref()
+                    .is_some_and(|ui| ui.pane.is_some() || self.preview_index.is_some()))
+    }
+
+    fn presentation_suspended(&self) -> bool {
+        self.choosing_source || (self.capture_pending && self.portal_source == Some(true))
+    }
+
+    fn request_frame(&mut self) -> Result<()> {
+        if self.portal_source == Some(true) {
+            if let Some(ui) = &mut self.floating {
+                ui.hide_cursor()?;
+            }
+            self.overlay.renderer_overlay().hide()?;
+        }
+        if self
+            .send_capture
+            .try_send(CaptureRequest::Grab(self.capture_revision))
+            .is_ok()
+        {
+            self.capture_pending = true;
+            self.toast("Capturing", HudActivity::Capturing);
+        } else {
+            self.set_error(Error::new("The Wayland capture worker is unavailable"));
+        }
+        Ok(())
+    }
+
+    fn choose_source(&mut self, capture_after: Option<u64>) -> Result<()> {
+        if self.capture_pending || self.choosing_source {
+            self.settings_feedback("Wait for capture to finish".into());
+        } else if self
+            .send_capture
+            .try_send(CaptureRequest::ChooseSource { capture_after })
+            .is_err()
+        {
+            self.settings_feedback("Capture worker unavailable".into());
+        } else {
+            self.choosing_source = true;
+            if let Some(ui) = &mut self.floating {
+                ui.menu_open = false;
+                ui.hide()?;
+            }
+            self.hover = None;
+            self.overlay.renderer_overlay().hide()?;
+        }
+        Ok(())
+    }
+
     fn after_edit(&mut self) {
         self.invalidate_answer();
-        self.preview_index = None;
-        self.notice = if self.shots.shots().len() == 0 {
+        let count = self.shots.shots().len();
+        self.preview_index = self
+            .preview_index
+            .zip(count.checked_sub(1))
+            .map(|(index, last)| index.min(last));
+        self.notice = if count == 0 {
             "Capture a screenshot to begin."
         } else {
             "Select Send to generate an answer."
@@ -930,8 +1412,8 @@ impl Session {
     }
 
     fn set_error(&mut self, error: Error) {
+        let message = error.to_string();
         if let Some(ui) = &mut self.floating {
-            let message = error.to_string();
             let title = if message.contains("timed out") {
                 "Timed out"
             } else if self.capture_pending
@@ -947,10 +1429,15 @@ impl Session {
                 HudActivity::Error,
                 Instant::now() + Duration::from_secs(4),
             ));
-            self.answer.clear();
             ui.copied_until = None;
         }
-        self.notice = error.to_string();
+        if self.answer.is_empty() {
+            self.notice = message;
+        } else {
+            self.answer.push_str("\n\n");
+            self.answer.push_str(&message);
+            self.notice.clear();
+        }
         self.activity = HudActivity::Error;
         self.renderer.reset_scroll();
     }
@@ -971,7 +1458,7 @@ impl Session {
         }
     }
 
-    fn toast(&mut self, title: &str, activity: HudActivity) {
+    fn toast(&mut self, title: impl Into<String>, activity: HudActivity) {
         if let Some(ui) = &mut self.floating {
             ui.toast = Some((
                 title.into(),
@@ -988,20 +1475,24 @@ impl Session {
         match hit {
             PanelHit::OpenSettings | PanelHit::MenuOpenSettings => {
                 ui.menu_open = false;
-                ui.pane = Some(SettingsPane::General);
+                ui.toast = None;
+                ui.pane = Some(self.settings_pane);
                 self.hover = None;
             }
             PanelHit::CloseSettings => self.open_solver(),
-            PanelHit::SettingsTab(pane) => ui.pane = Some(pane),
+            PanelHit::SettingsTab(pane) => {
+                self.settings_pane = pane;
+                ui.pane = Some(pane);
+                self.hover = None;
+            }
             PanelHit::ToggleMenu => ui.menu_open = !ui.menu_open,
             PanelHit::DismissMenu => ui.menu_open = false,
-            PanelHit::ToggleCursorCue | PanelHit::MenuCursorCue => {
-                ui.cursor_enabled = !ui.cursor_enabled;
-                self.settings.cursor_cue_enabled = ui.cursor_enabled;
+            PanelHit::ToggleWindowBounds | PanelHit::MenuWindowBounds => {
+                self.choose_source(None)?;
             }
             PanelHit::PasteApiKey | PanelHit::ClearApiKey => {
                 let result = if hit == PanelHit::PasteApiKey {
-                    lens_overlay_x11::paste_text()
+                    finalsight_overlay_x11::paste_text()
                         .and_then(|key| self.config.save_manual_api_key(&self.config_path, &key))
                 } else {
                     self.config.clear_manual_api_key(&self.config_path)
@@ -1012,23 +1503,30 @@ impl Session {
                         self.toast("Settings saved", HudActivity::Done);
                     }
                     Err(error) => {
-                        self.open_solver();
-                        self.set_error(error);
+                        self.settings_feedback(error.to_string());
                     }
                 }
             }
             PanelHit::ToggleMock
             | PanelHit::MenuMock
+            | PanelHit::SetProviderOpenAi
+            | PanelHit::SetProviderGemini
+            | PanelHit::ToggleCursorCue
+            | PanelHit::MenuCursorCue
             | PanelHit::ShotsDec
             | PanelHit::ShotsInc
             | PanelHit::OpacityDec
             | PanelHit::OpacityInc
             | PanelHit::FontDec
             | PanelHit::FontInc => match self.update_settings(hit) {
-                Ok(()) => self.toast("Settings saved", HudActivity::Done),
+                Ok(()) => {
+                    if let Some(ui) = &mut self.floating {
+                        ui.menu_open = false;
+                    }
+                    self.toast("Settings saved", HudActivity::Done);
+                }
                 Err(error) => {
-                    self.open_solver();
-                    self.set_error(error);
+                    self.settings_feedback(error.to_string());
                 }
             },
             PanelHit::MenuQuit => return self.action(Action::Quit),
@@ -1041,12 +1539,33 @@ impl Session {
         if self.activity.is_inferring() {
             self.invalidate_answer();
         }
-        self.config.reload_manual_api_key(&self.config_path);
+        if let Ok(mut stored) = Config::load(&self.config_path) {
+            let _ = stored.apply_env();
+            self.config = stored;
+        } else {
+            self.config.reload_manual_api_key(&self.config_path);
+        }
         self.inference = Inference::new(&self.config, self.prompt_path.clone());
         self.settings.api_key_status = self.config.api_key_status().into();
         self.settings.has_manual_api_key = self.config.has_manual_api_key();
+        self.settings.endpoint_host = self.config.endpoint_host();
+        self.settings.model = if self.config.mock {
+            "Mock".into()
+        } else {
+            self.config.model.clone()
+        };
         if self.answer.is_empty() {
             self.notice = format!("API key: {}.", self.settings.api_key_status);
+        }
+    }
+
+    fn settings_feedback(&mut self, message: String) {
+        if let Some(ui) = &mut self.floating {
+            ui.toast = Some((
+                message,
+                HudActivity::Error,
+                Instant::now() + Duration::from_secs(4),
+            ));
         }
     }
 
@@ -1054,19 +1573,45 @@ impl Session {
         let mut stored = Config::load(&self.config_path)?;
         match hit {
             PanelHit::ToggleMock | PanelHit::MenuMock => stored.mock = !stored.mock,
+            PanelHit::SetProviderOpenAi => stored.select_provider_openai(),
+            PanelHit::SetProviderGemini => stored.select_provider_gemini(),
+            PanelHit::ToggleCursorCue | PanelHit::MenuCursorCue => {
+                let ui = self
+                    .floating
+                    .as_mut()
+                    .ok_or_else(|| Error::new("The cursor cue needs GNOME Wayland."))?;
+                if ui.cursor_available() {
+                    stored.cursor_cue = !stored.cursor_cue;
+                } else if ui.prepare_cursor() {
+                    stored.cursor_cue = true;
+                } else {
+                    return Err(Error::new(
+                        "Finalsight Cursor is inactive. Check Extensions or sign out after installing.",
+                    ));
+                }
+            }
             PanelHit::ShotsDec => stored.max_shots = stored.max_shots.saturating_sub(1).max(1),
             PanelHit::ShotsInc => stored.max_shots = (stored.max_shots + 1).min(10),
             PanelHit::FontDec => stored.font_size = (stored.font_size - 1.0).clamp(10.0, 24.0),
             PanelHit::FontInc => stored.font_size = (stored.font_size + 1.0).clamp(10.0, 24.0),
-            PanelHit::OpacityDec => stored.opacity = (stored.opacity - 0.04).clamp(0.56, 0.96),
-            PanelHit::OpacityInc => stored.opacity = (stored.opacity + 0.04).clamp(0.56, 0.96),
+            PanelHit::OpacityDec => {
+                stored.opacity =
+                    (((stored.opacity - 0.04) * 25.0).round() / 25.0).clamp(0.56, 0.96);
+            }
+            PanelHit::OpacityInc => {
+                stored.opacity =
+                    (((stored.opacity + 0.04) * 25.0).round() / 25.0).clamp(0.56, 0.96);
+            }
             _ => return Ok(()),
         }
         stored.save(&self.config_path)?;
         stored.apply_env()?;
         if self.shots.capacity() != usize::from(stored.max_shots) {
+            let before = self.shots.shots().len();
             self.shots.set_capacity(stored.max_shots)?;
-            self.after_edit();
+            if self.shots.shots().len() != before {
+                self.after_edit();
+            }
         }
         self.renderer.set_font_size(stored.font_size);
         self.renderer.set_opacity(stored.opacity);
@@ -1074,6 +1619,11 @@ impl Session {
         self.settings.font_size = stored.font_size;
         self.settings.opacity = stored.opacity;
         self.settings.mock = stored.mock;
+        if let Some(ui) = &mut self.floating {
+            ui.cursor_enabled = stored.cursor_cue;
+            self.settings.cursor_cue_enabled = ui.cursor_available() && stored.cursor_cue;
+        }
+        self.settings.endpoint_host = stored.endpoint_host();
         self.settings.model = if stored.mock {
             "Mock".into()
         } else {
@@ -1100,7 +1650,7 @@ fn solver_hit(x: f32, y: f32, count: usize) -> Option<PanelHit> {
 
 fn focused_output() -> Result<String> {
     let socket = std::env::var_os("NIRI_SOCKET")
-        .ok_or_else(|| Error::new("Start lens in a niri Wayland session"))?;
+        .ok_or_else(|| Error::new("Start finalsight in a niri Wayland session"))?;
     let mut stream =
         UnixStream::connect(socket).map_err(|err| wayland_error("Connect to niri IPC", err))?;
     stream

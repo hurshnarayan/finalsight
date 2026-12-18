@@ -8,6 +8,19 @@ Keep changes under Unreleased until publication. Move the released entries into 
 
 The [Git authorization and authorship rules](AGENTS.md#git-authorization-and-authorship) apply to release work. Get separate approval for version changes, staging, commits, tags, branch operations, pushes and publication. A tagged or signed build can be recommended for release once it passes the gates. Publication needs its own approval. Preserve human authorship, required third-party credit and the user's identity and signing settings.
 
+## Proposed distribution
+
+Use GitHub Releases as the source for versioned downloads and checksums. Mark development tags as prereleases. Keep stable releases free of development assets and use a stable version only after acceptance. The next proposed development version after the existing `v0.1.0-dev.1` is `v0.1.0-dev.2`. [Finalsight release history](https://github.com/hurshnarayan/finalsight/releases)
+
+| Platform | Stable | Development |
+| --- | --- | --- |
+| macOS Homebrew tap | `brew install --cask hurshnarayan/tap/finalsight` | `brew install --cask hurshnarayan/tap/finalsight-dev` |
+| Ubuntu APT repository | `sudo apt install finalsight` | `sudo apt install finalsight-dev` |
+
+These are proposed install commands. Each macOS cask should pin the SHA-256 and version for its release asset. Ship signed and notarized app bundles with separate stable and development bundle identifiers and settings paths. A private development package can be evaluated locally while signing and desktop acceptance are pending. [Homebrew taps](https://docs.brew.sh/Taps) · [Apple notarization](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution)
+
+Ship architecture-specific Ubuntu `.deb` files. Users can install a local download with `apt` before an update repository exists. For the repository, publish signed APT metadata and configure the signing key only for the Finalsight source using `Signed-By`. Stable Ubuntu packages wait for GNOME desktop acceptance. [APT source configuration](https://manpages.debian.org/stable/apt/sources.list.5.en.html)
+
 ## Release gates
 
 - **Source and tests.** Build from a reviewed, clean tree with the pinned mise toolchains and committed `Cargo.lock`. Run `just fmt-check`, `just check`, `just lint`, `just test`, `just smoke` and `just accept`. Run feature-specific tests on their target OS. Include real fullscreen, blur, shortcuts, click-through, cancellation and teardown checks. A stub or placeholder gate provides no release evidence.

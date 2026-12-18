@@ -1,6 +1,8 @@
+use std::ffi::OsStr;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
-use lens_core::{Config, Error, Inference};
+use finalsight_core::{Config, Error, Inference};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -9,18 +11,23 @@ mod wayland;
 
 fn main() -> ExitCode {
     let arg = std::env::args_os().nth(1);
-    if arg.as_deref().is_some_and(|arg| arg == "--version") {
+    let arg = arg.as_deref();
+    if arg == Some(OsStr::new("--version")) {
         let channel = if cfg!(feature = "experimental") {
             "experimental"
         } else {
             "stable"
         };
-        println!("lens {} ({channel})", env!("CARGO_PKG_VERSION"));
+        println!("finalsight {} ({channel})", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
 
     #[cfg(all(target_os = "linux", feature = "experimental"))]
-    if let Some(command) = arg.as_deref().filter(|arg| *arg != "--check") {
+    if arg == Some(OsStr::new("--show")) {
+        if wayland::show_running() {
+            return ExitCode::SUCCESS;
+        }
+    } else if let Some(command) = arg.filter(|arg| *arg != "--check") {
         return report(wayland::send_command(command));
     }
 
@@ -29,29 +36,41 @@ fn main() -> ExitCode {
     } else if !cfg!(all(target_os = "linux", feature = "experimental")) {
         println!("no backend");
     }
-    let config = std::env::current_exe()
-        .map_err(|error| Error::new(format!("Could not find the lens executable. {error}")))
-        .and_then(|exe| {
-            let mut config = Config::load(&exe.with_file_name("config.json"))?;
-            config.apply_env()?;
-            Ok(config)
-        });
-    report(
-        config.and_then(|config| run(config, arg.as_deref().is_some_and(|arg| arg == "--check"))),
-    )
+    report(config_path().and_then(|path| {
+        #[cfg(all(target_os = "linux", feature = "experimental"))]
+        wayland::apply_dotenv(&path);
+        let mut config = Config::load(&path)?;
+        config.apply_env()?;
+        run(config, arg)
+    }))
 }
 
-fn report(result: lens_core::Result<()>) -> ExitCode {
+fn config_path() -> finalsight_core::Result<PathBuf> {
+    let exe = std::env::current_exe().map_err(|error| {
+        Error::new(format!("Could not find the finalsight executable. {error}"))
+    })?;
+    #[cfg(all(target_os = "linux", feature = "experimental"))]
+    {
+        wayland::config_path(&exe)
+    }
+    #[cfg(not(all(target_os = "linux", feature = "experimental")))]
+    {
+        Ok(exe.with_file_name("config.json"))
+    }
+}
+
+fn report(result: finalsight_core::Result<()>) -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("lens: {error}");
+            eprintln!("finalsight: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(config: Config, check: bool) -> lens_core::Result<()> {
+fn run(config: Config, arg: Option<&OsStr>) -> finalsight_core::Result<()> {
+    let check = arg == Some(OsStr::new("--check"));
     if config.mock {
         println!("MOCK MODE enabled. Network disabled.");
     } else if check {
@@ -66,7 +85,7 @@ fn run(config: Config, check: bool) -> lens_core::Result<()> {
     }
     #[cfg(all(target_os = "linux", feature = "experimental"))]
     {
-        wayland::run(config, check)
+        wayland::run(config, check, arg == Some(OsStr::new("--show")))
     }
     #[cfg(not(any(
         target_os = "macos",

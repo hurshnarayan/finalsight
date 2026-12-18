@@ -1,9 +1,9 @@
-//! Wayland overlay backend for lens.
+//! Wayland overlay backend for finalsight.
 
 #![cfg(target_os = "linux")]
 
 use arboard::Clipboard;
-use lens_core::{Error, MonitorId, Overlay, Result, RgbaImage};
+use finalsight_core::{Error, MonitorId, Overlay, Result, RgbaImage};
 use smithay_client_toolkit::{
     compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_layer, delegate_output, delegate_pointer, delegate_registry,

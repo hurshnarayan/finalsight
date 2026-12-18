@@ -1,4 +1,4 @@
-//! macOS capture backend for lens.
+//! macOS capture backend for finalsight.
 
 #[cfg(target_os = "macos")]
 mod macos;

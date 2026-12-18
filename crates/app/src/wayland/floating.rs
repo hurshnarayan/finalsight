@@ -1,15 +1,16 @@
 use std::time::{Duration, Instant};
 
-use lens_core::{
-    floating_bar_rect_for, floating_bar_shows_solve, floating_hit_test_state,
-    settings_window_hit_test, CursorCueRenderer, CursorCueStyle, FloatingLayout, HudActivity,
-    Overlay, PanelHit, PanelRenderFrame, PanelRenderer, Rect, Result, RgbaImage, SettingsPane,
-    Spring, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_SHOT_GAP,
-    FLOAT_SHOT_H, FLOAT_SHOT_W, WATER_FADE, WATER_MORPH, WATER_TRAIL,
+use finalsight_core::{
+    floating_bar_rect_for, floating_hit_test_with_action, settings_window_hit_test,
+    CursorCueRenderer, CursorCueStyle, FloatingBarAction, FloatingLayout, HudActivity, Overlay,
+    PanelHit, PanelRenderFrame, PanelRenderer, Rect, Result, RgbaImage, SettingsPane, Spring,
+    ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_MENU_MIN_TRAY_H,
+    FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
-use lens_overlay_x11::XwaylandOverlay;
+use finalsight_overlay_x11::{GnomePointer, XwaylandOverlay};
 
 const FRAME_INTERVAL: Duration = Duration::from_millis(16);
+const STREAM_PAINT_INTERVAL: Duration = Duration::from_millis(90);
 const BAR_TOP: i32 = 96;
 
 pub(super) struct FloatingUi {
@@ -24,16 +25,17 @@ pub(super) struct FloatingUi {
     menu: Spring,
     phase: f32,
     last_frame: Option<Instant>,
-    input_regions: Vec<Rect>,
+    last_panel_upload: Option<Instant>,
+    pointer: Option<GnomePointer>,
     cursor: Option<CursorCue>,
 }
 
 impl FloatingUi {
-    pub fn new(screen: (u32, u32)) -> Self {
+    pub fn new(screen: (u32, u32), cursor_enabled: bool, pointer: Option<GnomePointer>) -> Self {
         Self {
             pane: None,
             menu_open: false,
-            cursor_enabled: true,
+            cursor_enabled,
             copied_until: None,
             toast: None,
             screen,
@@ -42,9 +44,19 @@ impl FloatingUi {
             menu: Spring::at(0.0),
             phase: 0.0,
             last_frame: None,
-            input_regions: Vec::new(),
+            last_panel_upload: None,
+            pointer,
             cursor: None,
         }
+    }
+
+    pub fn cursor_available(&self) -> bool {
+        self.pointer.is_some()
+    }
+
+    pub fn prepare_cursor(&mut self) -> bool {
+        self.pointer = super::gnome_cursor(true);
+        self.cursor_available()
     }
 
     pub fn hit(
@@ -59,8 +71,7 @@ impl FloatingUi {
             return settings_window_hit_test(pane, x, y);
         }
         let layout = self.layout?;
-        let processing = activity.is_inferring();
-        floating_hit_test_state(
+        floating_hit_test_with_action(
             layout.canvas_w,
             layout.bar_y,
             layout.tray,
@@ -70,14 +81,15 @@ impl FloatingUi {
             x,
             y,
             shots,
-            floating_bar_shows_solve(
-                shots,
-                processing,
-                has_answer,
-                activity == HudActivity::Error,
-            ),
-            processing,
+            FloatingBarAction::for_activity(shots, activity, has_answer),
         )
+        .map(|hit| {
+            if hit == PanelHit::MenuHoverNotch {
+                PanelHit::Hide
+            } else {
+                hit
+            }
+        })
     }
 
     pub fn wake_after(
@@ -93,12 +105,11 @@ impl FloatingUi {
             .into_iter()
             .chain(self.copied_until)
             .min();
-        let animating = !preview
-            && self.pane.is_none()
-            && (activity.is_inferring()
-                || !self.tray.settled()
-                || !self.menu.settled()
-                || self.cursor.as_ref().is_some_and(|cursor| cursor.visible));
+        let cue_animating = self.cursor.as_ref().is_some_and(|cursor| cursor.visible);
+        let animating = self.pane.is_none()
+            && (cue_animating
+                || (!preview
+                    && (activity.is_inferring() || !self.tray.settled() || !self.menu.settled())));
         if animating {
             let next_frame = self.last_frame.unwrap_or(now) + FRAME_INTERVAL;
             Some(next_frame.saturating_duration_since(now))
@@ -126,6 +137,8 @@ impl FloatingUi {
 
     pub fn hide(&mut self) -> Result<()> {
         self.last_frame = None;
+        self.layout = None;
+        self.last_panel_upload = None;
         self.tray.jump(0.0);
         self.menu.jump(0.0);
         self.hide_cursor()
@@ -142,23 +155,37 @@ impl FloatingUi {
         &mut self,
         overlay: &mut XwaylandOverlay,
         frame: &RgbaImage,
-        click_through: bool,
     ) -> Result<()> {
-        self.hide_cursor()?;
-        self.last_frame = None;
-        self.set_regions(
-            overlay,
-            click_through,
-            vec![Rect {
+        self.layout = None;
+        self.last_panel_upload = None;
+        let x = self.screen.0.saturating_sub(frame.width()) as i32 / 2;
+        let y = self.screen.1.saturating_sub(frame.height()) as i32 / 2;
+        overlay.show_premultiplied_at(
+            frame,
+            x,
+            y,
+            &[Rect {
                 x: 0,
                 y: 0,
                 width: frame.width(),
                 height: frame.height(),
             }],
-        )?;
-        let x = self.screen.0.saturating_sub(frame.width()) as i32 / 2;
-        let y = self.screen.1.saturating_sub(frame.height()) as i32 / 2;
-        overlay.show_premultiplied_at(frame, x, y)
+        )
+    }
+
+    pub fn step_preview_cursor(&mut self, activity: HudActivity, now: Instant, uploaded: bool) {
+        let dt = self.advance_frame(activity, now);
+        self.update_cursor(activity, dt, uploaded);
+    }
+
+    fn advance_frame(&mut self, activity: HudActivity, now: Instant) -> f32 {
+        let dt = self.last_frame.replace(now).map_or(0.0, |last| {
+            now.saturating_duration_since(last).as_secs_f32()
+        });
+        if activity.is_inferring() {
+            self.phase = (self.phase + dt * 2.7) % (std::f32::consts::TAU * 16.0);
+        }
+        dt
     }
 
     pub fn draw(
@@ -167,29 +194,51 @@ impl FloatingUi {
         renderer: &mut PanelRenderer,
         mut spec: PanelRenderFrame<'_>,
         has_answer: bool,
+        scene_changed: bool,
         now: Instant,
     ) -> Result<()> {
-        let dt = self.last_frame.replace(now).map_or(0.0, |last| {
-            now.saturating_duration_since(last).as_secs_f32()
-        });
         let activity = spec.activity;
+        let dt = self.advance_frame(activity, now);
         let processing = activity.is_inferring();
-        if processing {
-            self.phase = (self.phase + dt * 2.7) % (std::f32::consts::TAU * 16.0);
+        if !scene_changed
+            && !processing
+            && self.layout.is_some()
+            && self.tray.settled()
+            && self.menu.settled()
+        {
+            self.update_cursor(activity, dt, false);
+            return Ok(());
         }
         self.menu
             .step_to(if self.menu_open { 1.0 } else { 0.0 }, WATER_FADE, dt);
         let show_menu = self.menu_open || self.menu.x > 0.01;
         let shots = spec.shots.shots().len();
-        let badge = self
-            .toast
-            .as_ref()
-            .map(|(text, _, _)| text.as_str())
-            .or(processing.then_some("Analyzing"));
+        let toast = self.toast.as_ref();
+        let toast_error = toast.filter(|(_, kind, _)| *kind == HudActivity::Error);
+        let badge = if processing || has_answer || show_menu {
+            toast_error
+        } else {
+            toast
+        };
+        let badge_text = badge.map(|(text, _, _)| text.as_str()).or_else(|| {
+            processing.then_some(
+                if spec.text.is_empty() || spec.text == "Waiting for inference…" {
+                    "Analyzing"
+                } else {
+                    "Streaming solution"
+                },
+            )
+        });
+        let bar_y = if shots > 0 {
+            finalsight_core::FLOAT_SHOTS_ROW_H
+        } else {
+            0
+        };
+        let top_y = (BAR_TOP - bar_y).max(0);
         let max_height = self
             .screen
             .1
-            .saturating_sub(BAR_TOP as u32 + 12)
+            .saturating_sub(top_y as u32 + 12)
             .clamp(320, 1200);
         let mut layout = renderer.measure_floating_layout(
             spec.text,
@@ -197,7 +246,7 @@ impl FloatingUi {
             processing,
             has_answer,
             activity == HudActivity::Error,
-            badge.is_some(),
+            badge_text.is_some(),
             ViewMode::Solver,
             show_menu,
             max_height,
@@ -208,36 +257,42 @@ impl FloatingUi {
                 self.tray.jump(52.0_f32.min(target));
             }
             self.tray.step_to(target, WATER_MORPH, dt);
-            tray.h = (self.tray.x.round() as i32).clamp(64, max_height as i32);
+            let min_height = if show_menu {
+                FLOAT_MENU_MIN_TRAY_H as i32
+            } else {
+                64
+            };
+            tray.h = (self.tray.x.round() as i32).clamp(min_height, max_height as i32);
             tray.dock_y = tray.by + tray.h - 44;
             tray.footer_y = tray.by + tray.h - 32;
             layout.canvas_h = (layout.bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP + tray.h) as u32;
         } else {
             self.tray.jump(0.0);
         }
+        if processing
+            && !scene_changed
+            && self.menu.settled()
+            && self
+                .last_panel_upload
+                .is_some_and(|last| now.saturating_duration_since(last) < STREAM_PAINT_INTERVAL)
+        {
+            self.update_cursor(activity, dt, false);
+            return Ok(());
+        }
         spec.phase = self.phase;
         spec.menu_open = show_menu;
         spec.menu_reveal = self.menu.x;
         spec.copied_flash = self.copied_until.is_some();
-        spec.toast_activity = self.toast.as_ref().map(|(_, activity, _)| *activity);
-        let frame = renderer.render_floating_premultiplied(&spec, layout, has_answer, badge)?;
+        spec.toast_activity = badge.map(|(_, activity, _)| *activity);
+        let frame =
+            renderer.render_floating_premultiplied(&spec, layout, has_answer, badge_text)?;
         let right = self.screen.0.saturating_sub(layout.canvas_w + 8) as i32;
         let x = ((self.screen.0 as i32 - FLOAT_BAR_COMPACT_W) / 2).clamp(8, right.max(8));
         let y = (BAR_TOP - layout.bar_y).max(0);
-        let error_label = self
-            .toast
-            .as_ref()
-            .filter(|(_, kind, _)| *kind == HudActivity::Error)
-            .map(|(label, _, _)| label.clone());
         let mut regions = vec![floating_bar_rect_for(
             layout.canvas_w,
             layout.bar_y,
-            floating_bar_shows_solve(
-                shots,
-                processing,
-                has_answer,
-                activity == HudActivity::Error,
-            ),
+            FloatingBarAction::for_activity(shots, activity, has_answer).visible(),
         )];
         for slot in 0..shots.min(5) as i32 {
             regions.push(Rect {
@@ -255,48 +310,56 @@ impl FloatingUi {
                 height: tray.h as u32,
             });
         }
-        self.set_regions(overlay, spec.footer.click_through, regions)?;
-        overlay.show_premultiplied_at(&frame, x, y)?;
-        self.layout = Some(layout);
-        if let Err(error) = self.draw_cursor(overlay, activity, error_label.as_deref(), dt) {
-            eprintln!("lens: Could not display the cursor cue. {error}");
-            self.cursor = None;
-            self.cursor_enabled = false;
+        if spec.footer.click_through {
+            regions.clear();
         }
+        overlay.show_premultiplied_at(&frame, x, y, &regions)?;
+        self.layout = Some(layout);
+        self.last_panel_upload = Some(now);
+        self.update_cursor(activity, dt, true);
         Ok(())
     }
 
-    fn set_regions(
-        &mut self,
-        overlay: &mut XwaylandOverlay,
-        click_through: bool,
-        mut regions: Vec<Rect>,
-    ) -> Result<()> {
-        if click_through {
-            regions.clear();
+    fn update_cursor(&mut self, activity: HudActivity, dt: f32, raise: bool) {
+        if raise {
+            if let Some(cursor) = &mut self.cursor {
+                cursor.last_paint = None;
+            }
         }
-        if self.input_regions != regions {
-            overlay.set_input_regions(&regions)?;
-            self.input_regions = regions;
+        let error_label = self
+            .toast
+            .as_ref()
+            .filter(|(_, kind, _)| *kind == HudActivity::Error)
+            .map(|(label, _, _)| label.clone());
+        if let Err(error) = self.draw_cursor(activity, error_label.as_deref(), dt) {
+            eprintln!("finalsight: Could not display the cursor cue. {error}");
+            self.cursor = None;
+            self.cursor_enabled = false;
         }
-        Ok(())
     }
 
     fn draw_cursor(
         &mut self,
-        overlay: &XwaylandOverlay,
         activity: HudActivity,
         error_label: Option<&str>,
         dt: f32,
     ) -> Result<()> {
-        let active = self.cursor_enabled && (activity.is_inferring() || error_label.is_some());
-        if self.cursor.is_none() && active {
-            self.cursor = Some(CursorCue::new()?);
+        let active = self.cursor_enabled;
+        if !active && !self.cursor.as_ref().is_some_and(|cursor| cursor.visible) {
+            return Ok(());
         }
-        if let Some(cursor) = &mut self.cursor {
-            cursor.draw(overlay, active, activity, error_label, self.phase, dt)?;
-        }
-        Ok(())
+        let Some(position) = self
+            .pointer
+            .as_ref()
+            .and_then(|pointer| pointer.position(self.screen))
+        else {
+            return self.hide_cursor();
+        };
+        let cursor = match &mut self.cursor {
+            Some(cursor) => cursor,
+            slot => slot.insert(CursorCue::new()?),
+        };
+        cursor.draw(position, active, activity, error_label, self.phase, dt)
     }
 }
 
@@ -310,6 +373,7 @@ struct CursorCue {
     error_expand: Spring,
     error_tint: Spring,
     visible: bool,
+    last_paint: Option<(CursorCueStyle, Option<String>)>,
 }
 
 impl CursorCue {
@@ -324,11 +388,13 @@ impl CursorCue {
             error_expand: Spring::at(0.0),
             error_tint: Spring::at(0.0),
             visible: false,
+            last_paint: None,
         })
     }
 
     fn hide(&mut self) -> Result<()> {
         self.visible = false;
+        self.last_paint = None;
         self.emerge.jump(0.0);
         self.alpha.jump(0.0);
         self.error_expand.jump(0.0);
@@ -338,17 +404,13 @@ impl CursorCue {
 
     fn draw(
         &mut self,
-        overlay: &XwaylandOverlay,
+        (x, y): (f32, f32),
         active: bool,
         activity: HudActivity,
         error_label: Option<&str>,
         phase: f32,
         dt: f32,
     ) -> Result<()> {
-        if !active && !self.visible {
-            return Ok(());
-        }
-        let (x, y) = overlay.pointer_position()?;
         if !self.visible && active {
             self.x.jump(x + 2.0);
             self.y.jump(y + 2.0);
@@ -370,22 +432,33 @@ impl CursorCue {
             return self.hide();
         }
         self.x
-            .step_to(x + 2.0 + 16.0 * self.emerge.x, WATER_TRAIL, dt);
+            .step_to(x + 2.0 + 24.0 * self.emerge.x, WATER_TRAIL, dt);
         self.y
-            .step_to(y + 2.0 + 12.0 * self.emerge.x, WATER_TRAIL, dt);
-        let frame = self.renderer.render_premultiplied_styled(
-            error_label,
-            CursorCueStyle {
-                activity,
-                phase,
-                emerge: self.emerge.x,
-                error_expand: self.error_expand.x,
-                error_tint: self.error_tint.x,
-                opacity: self.alpha.x,
-            },
-        )?;
-        self.window
-            .show_premultiplied_at(&frame, self.x.x.round() as i32, self.y.x.round() as i32)
+            .step_to(y + 2.0 + 22.0 * self.emerge.x, WATER_TRAIL, dt);
+        let quantize = |x: f32| (x.clamp(0.0, 1.0) * 64.0).round() / 64.0;
+        let style = CursorCueStyle {
+            activity,
+            phase: if activity.is_inferring() { phase } else { 0.0 },
+            emerge: quantize(self.emerge.x),
+            error_expand: quantize(self.error_expand.x),
+            error_tint: quantize(self.error_tint.x),
+            opacity: quantize(self.alpha.x),
+        };
+        let x = self.x.x.round() as i32;
+        let y = self.y.x.round() as i32;
+        if self
+            .last_paint
+            .as_ref()
+            .is_some_and(|(paint, label)| *paint == style && label.as_deref() == error_label)
+        {
+            return self.window.move_visible_to(x, y);
+        }
+        let frame = self
+            .renderer
+            .render_premultiplied_styled(error_label, style)?;
+        self.window.show_premultiplied_at(&frame, x, y, &[])?;
+        self.last_paint = Some((style, error_label.map(str::to_owned)));
+        Ok(())
     }
 }
 
@@ -393,8 +466,8 @@ impl CursorCue {
 mod tests {
     use super::*;
     use crate::wayland::{Action, DesktopOverlay, Event, Session};
-    use lens_core::{encode_shot, Config, InferenceEvent};
-    use lens_overlay_layer_shell::calloop::channel;
+    use finalsight_core::{encode_shot, Config, InferenceEvent};
+    use finalsight_overlay_layer_shell::calloop::channel;
     use std::path::PathBuf;
     use std::sync::mpsc;
 
@@ -404,6 +477,7 @@ mod tests {
         let overlay = DesktopOverlay::Gnome(Box::new(XwaylandOverlay::connect().unwrap()));
         let mut config = Config::default();
         config.mock = true;
+        config.cursor_cue = false;
         let (tx_capture, rx_capture) = mpsc::sync_channel(1);
         let (tx_event, _rx_event) = channel::channel();
         let mut session = Session::new(
@@ -424,7 +498,19 @@ mod tests {
             FLOAT_BAR_H as u32
         );
         session.click(25.0, 20.0).unwrap();
-        let revision = rx_capture.try_recv().unwrap();
+        let crate::wayland::CaptureRequest::ChooseSource {
+            capture_after: Some(revision),
+        } = rx_capture.try_recv().unwrap()
+        else {
+            panic!("first capture did not request permission");
+        };
+        session
+            .handle(Event::CaptureSource(Some(revision), Ok(false)))
+            .unwrap();
+        assert!(matches!(
+            rx_capture.try_recv(),
+            Ok(crate::wayland::CaptureRequest::Grab(revision_after)) if revision_after == revision
+        ));
         let shot = RgbaImage::from_raw(24, 16, [180, 60, 150, 255].repeat(24 * 16)).unwrap();
         session
             .handle(Event::Capture(revision, encode_shot(shot)))
@@ -434,13 +520,18 @@ mod tests {
         session.click(8.0, 8.0).unwrap();
         assert_eq!(session.preview_index, Some(0));
         session.draw(now).unwrap();
-        session.action(Action::Preview).unwrap();
+        session.action(Action::ToggleVisibility).unwrap();
+        assert!(session.preview_index.is_none());
+        assert!(session.wake_after(now).is_none());
+        session.action(Action::ToggleVisibility).unwrap();
+        session.draw(now).unwrap();
         let layout = session.floating.as_ref().unwrap().layout.unwrap();
-        let settings = lens_core::floating_bar_buttons_for(layout.canvas_w, layout.bar_y, true)
-            .into_iter()
-            .find(|(hit, _)| *hit == PanelHit::OpenSettings)
-            .unwrap()
-            .1;
+        let settings =
+            finalsight_core::floating_bar_buttons_for(layout.canvas_w, layout.bar_y, true)
+                .into_iter()
+                .find(|(hit, _)| *hit == PanelHit::OpenSettings)
+                .unwrap()
+                .1;
         session
             .click((settings.x + 2) as f32, (settings.y + 2) as f32)
             .unwrap();
@@ -449,10 +540,35 @@ mod tests {
             Some(SettingsPane::General)
         );
         session.draw(now).unwrap();
-        session.action(Action::Send).unwrap();
+        session.click(300.0, 124.0).unwrap();
+        assert!(matches!(
+            rx_capture.try_recv(),
+            Ok(crate::wayland::CaptureRequest::ChooseSource {
+                capture_after: None
+            })
+        ));
+        session
+            .handle(Event::CaptureSource(
+                None,
+                Err(finalsight_core::Error::new("Cancelled")),
+            ))
+            .unwrap();
+        session.draw(now).unwrap();
+        session.click(40.0, 102.0).unwrap();
+        assert_eq!(
+            session.floating.as_ref().unwrap().pane,
+            Some(SettingsPane::Appearance)
+        );
+        session.click(785.0, 34.0).unwrap();
+        session.draw(now).unwrap();
+        let bar_y = session.floating.as_ref().unwrap().layout.unwrap().bar_y;
+        session.click(460.0, (bar_y + 18) as f32).unwrap();
+        assert_eq!(session.activity, HudActivity::Inferring);
         session.draw(now + FRAME_INTERVAL).unwrap();
         let first = session.floating.as_ref().unwrap().layout.unwrap();
-        session.draw(now + Duration::from_millis(90)).unwrap();
+        session
+            .draw(now + FRAME_INTERVAL + STREAM_PAINT_INTERVAL)
+            .unwrap();
         let grown = session.floating.as_ref().unwrap().layout.unwrap();
         assert!(grown.canvas_h > first.canvas_h);
         session.click(460.0, (grown.bar_y + 18) as f32).unwrap();

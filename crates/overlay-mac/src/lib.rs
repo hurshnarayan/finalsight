@@ -1,4 +1,4 @@
-//! macOS overlay backend for lens.
+//! macOS overlay backend for finalsight.
 
 #[cfg(target_os = "macos")]
 mod hotkeys;
@@ -14,6 +14,9 @@ pub use hotkeys::{request_quit, run_hotkeys, set_preview_keys, Action};
 #[cfg(target_os = "macos")]
 pub use panel::{copy_text, paste_text, FloatingHudWindow, MacOverlay};
 #[cfg(target_os = "macos")]
-pub use screen::{cursor_location, cursor_screen, NotchMetrics, ScreenMetrics};
+pub use screen::{
+    cursor_cue_offset, cursor_location, cursor_scale_factor, cursor_screen, NotchMetrics,
+    ScreenMetrics,
+};
 #[cfg(target_os = "macos")]
 pub use timer::{DebounceTimer, FrameTicker};

@@ -16,12 +16,12 @@ use crate::hud::{
 };
 use crate::icons::{draw_icon, Icon};
 use crate::settings_ui::{
-    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons_for_state, floating_bar_rect,
+    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons_for_action, floating_bar_rect,
     floating_bar_rect_for, floating_bar_shows_solve, floating_tray_buttons, hover_in,
     solver_bottom_buttons_in, solver_header_buttons_in, solver_top_pill_tint, water_chip_tint,
-    PanelBox, PanelHit, SettingsPane, TextPainter, UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP,
-    FLOAT_BAR_H, FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W,
-    SETTINGS_WIN_H, SETTINGS_WIN_W,
+    FloatingBarAction, PanelBox, PanelHit, SettingsPane, TextPainter, UiSettingsSnapshot, ViewMode,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_MENU_MIN_TRAY_H, FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP,
+    FLOAT_SHOT_H, FLOAT_SHOT_W, FLOAT_TRAY_W, SETTINGS_WIN_H, SETTINGS_WIN_W,
 };
 use crate::swirl::draw_static_dot_grid;
 use crate::theme::{
@@ -341,7 +341,14 @@ impl PanelRenderer {
         }
         let canvas_w = FLOAT_TRAY_W as u32;
         let tray_top = (bar_y + FLOAT_BAR_H + FLOAT_BAR_GAP) as u32;
-        let max_tray_h = max_canvas_h.saturating_sub(tray_top).max(180);
+        let min_tray_h = if menu_open {
+            FLOAT_MENU_MIN_TRAY_H
+        } else {
+            136
+        };
+        let max_tray_h = max_canvas_h
+            .saturating_sub(tray_top)
+            .max(min_tray_h.max(180));
         if view_mode == ViewMode::Settings {
             let tray_h = 432.min(max_tray_h).max(320);
             return FloatingLayout {
@@ -370,7 +377,7 @@ impl PanelRenderer {
             }
             let measured =
                 (Self::measured_buffer_height_pt(&self.body, self.scale).ceil() as u32).max(48);
-            (18 + FLOAT_TRAY_HEADER_H as u32 + measured + 58).clamp(136, max_tray_h)
+            (18 + FLOAT_TRAY_HEADER_H as u32 + measured + 58).clamp(min_tray_h, max_tray_h)
         };
         FloatingLayout {
             canvas_w,
@@ -433,6 +440,7 @@ impl PanelRenderer {
         settings: &UiSettingsSnapshot,
         hover: Option<(f32, f32)>,
         saved_flash: bool,
+        feedback: Option<&str>,
     ) -> Result<RgbaImage> {
         let mut frame = Canvas::new(SETTINGS_WIN_W, SETTINGS_WIN_H, self.scale)
             .ok_or_else(|| Error::new("Could not allocate settings window frame"))?;
@@ -452,6 +460,7 @@ impl PanelRenderer {
             self.opacity.max(228),
             hover,
             saved_flash,
+            feedback,
         );
         frame.into_premultiplied_image("Invalid settings window frame")
     }
@@ -549,14 +558,14 @@ impl PanelRenderer {
         let has_content = shot_count > 0 || !spec.text.is_empty();
         let processing = spec.activity.is_inferring();
         let failed = spec.activity == HudActivity::Error;
-        let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer, failed);
-        let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
+        let action = FloatingBarAction::for_activity(shot_count, spec.activity, has_answer);
+        let bar = floating_bar_rect_for(canvas_w, bar_y, action.visible());
         let accent = spec.activity.accent();
         let bar_alpha = self.opacity.clamp(176, 212);
         // Clean Hex glass shell with zero hard pill borders.
         draw_hex_glass_shell(frame, bar, 12.0, bar_alpha, processing.then_some(accent));
 
-        for (hit, rect) in floating_bar_buttons_for_state(canvas_w, bar_y, processing, show_solve) {
+        for (hit, rect) in floating_bar_buttons_for_action(canvas_w, bar_y, action) {
             let hovered = hover_in(rect, spec.hover);
             match hit {
                 PanelHit::CaptureShot => {
@@ -918,6 +927,7 @@ impl PanelRenderer {
                     self.opacity.max(225),
                     local_hover,
                     spec.saved_flash,
+                    None,
                 );
                 frame.draw_pixmap_at(pbox.bx as f32, pbox.by as f32, sub.pixmap_ref());
             }
@@ -941,7 +951,11 @@ impl PanelRenderer {
             spec.activity.is_inferring() && !has_answer && text_is_waiting_stub(spec.text);
 
         let header_title = if show_wait || spec.activity.is_inferring() {
-            "Analyzing Problem (^⌥JK scroll)"
+            if spec.settings.gnome_shortcuts.is_some() {
+                "Analyzing Problem (Ctrl+Alt+J/K scroll)"
+            } else {
+                "Analyzing Problem (^⌥JK scroll)"
+            }
         } else {
             "Solution"
         };
@@ -996,15 +1010,17 @@ impl PanelRenderer {
         if show_wait {
             self.draw_tray_loading_cues(frame, content_x, body_top, content_w, spec.phase, accent);
         } else {
+            set_scaled_size(
+                &mut self.body,
+                &mut self.font,
+                content_w as f32,
+                body_h as f32,
+                self.scale,
+            );
             if spec.text != self.text {
-                set_scaled_size(
-                    &mut self.body,
-                    &mut self.font,
-                    content_w as f32,
-                    body_h as f32,
-                    self.scale,
-                );
                 self.relayout_text(spec.text);
+            } else {
+                self.body.shape_until_scroll(&mut self.font, false);
             }
             self.draw_body_decorations_at(frame, content_x, body_top, body_h, accent);
             draw_buffer_glyphs(
@@ -1329,6 +1345,7 @@ impl PanelRenderer {
                     self.opacity.max(225),
                     spec.hover,
                     spec.saved_flash,
+                    None,
                 );
             }
             ViewMode::Solver => {
@@ -2928,7 +2945,7 @@ mod tests {
             model: "Mock".into(),
             endpoint_host: "localhost".into(),
             api_key_status: "Not set".into(),
-            gnome_portal: false,
+            gnome_shortcuts: None,
             has_manual_api_key: false,
             capture_window_bounds: true,
             max_shots: 10,
@@ -3437,7 +3454,7 @@ mod tests {
         assert_eq!(loading_img.height(), loading_layout.canvas_h * 2);
 
         assert_eq!(
-            crate::floating_hit_test_state(
+            crate::floating_hit_test_with_action(
                 loading_layout.canvas_w,
                 loading_layout.bar_y,
                 loading_layout.tray,
@@ -3447,8 +3464,7 @@ mod tests {
                 460.0,
                 (loading_layout.bar_y + 18) as f32,
                 1,
-                true,
-                true,
+                FloatingBarAction::Cancel,
             ),
             Some(PanelHit::CancelInference)
         );
@@ -3518,6 +3534,7 @@ mod tests {
                 &settings,
                 Some((780.0, 32.0)),
                 true,
+                None,
             )
             .expect("dedicated settings window");
         assert_eq!(settings_win.width(), SETTINGS_WIN_W * 2);

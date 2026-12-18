@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-const dir = await mkdtemp(join(tmpdir(), "lens-inference-"));
+const dir = await mkdtemp(join(tmpdir(), "finalsight-inference-"));
 const prompt = join(dir, "system_prompt.txt");
 const promptText = "Use this synthetic prompt.";
 const credential = "synthetic-test-credential";
@@ -47,12 +47,12 @@ const server = Bun.serve({
 
 try {
   const test = Bun.spawn([
-    "cargo", "test", "--locked", "-p", "lens-core",
+    "cargo", "test", "--locked", "-p", "finalsight-core",
     "inference::tests::live_sse_replaces_the_active_request", "--", "--ignored", "--exact",
   ], {
     stdout: "inherit",
     stderr: "inherit",
-    env: { ...process.env, LENS_TEST_ENDPOINT: server.url.href, LENS_TEST_PROMPT: prompt, LENS_API_KEY: credential },
+    env: { ...process.env, FINALSIGHT_TEST_ENDPOINT: server.url.href, FINALSIGHT_TEST_PROMPT: prompt, FINALSIGHT_API_KEY: credential },
   });
   assert.equal(await test.exited, 0);
   assert.equal(requests, 2);

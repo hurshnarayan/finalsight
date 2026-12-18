@@ -4,7 +4,7 @@ use std::mem::size_of;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr;
 
-use lens_core::{Error, Hotkeys, Result};
+use finalsight_core::{Error, Hotkeys, Result};
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::NSPoint;
@@ -50,7 +50,7 @@ const ACTIONS: [Action; 19] = [
     Action::PreviewClose,
     Action::PreviewDelete,
 ];
-const SIGNATURE: u32 = u32::from_be_bytes(*b"lens");
+const SIGNATURE: u32 = u32::from_be_bytes(*b"fnst");
 const NOT_HANDLED: i32 = -9874;
 type Handle = *mut c_void;
 
@@ -166,7 +166,7 @@ pub fn run_hotkeys<F: FnMut(Action) + 'static>(hotkeys: &Hotkeys, callback: F) -
         if status != 0 || key.is_null() {
             return Err(Error::new(if status == -9878 {
                 format!(
-                    "Could not register {shortcut}: already claimed by another app or running lens instance (macOS status -9878). Quit the other instance or rebind it in config.json."
+                    "Could not register {shortcut}: already claimed by another app or running finalsight instance (macOS status -9878). Quit the other instance or rebind it in config.json."
                 )
             } else {
                 format!("Could not register {shortcut} (macOS status {status})")
@@ -232,14 +232,16 @@ impl<F> Drop for Registration<F> {
             // SAFETY: Each handle came from a successful registration and is released once on the main thread.
             let status = unsafe { UnregisterEventHotKey(key) };
             if status != 0 {
-                eprintln!("lens: Could not unregister a hotkey (macOS status {status})");
+                eprintln!("finalsight: Could not unregister a hotkey (macOS status {status})");
             }
         }
         if !self.handler.is_null() {
             // SAFETY: This is the installed handler, removed on the same thread before its context is freed.
             let status = unsafe { RemoveEventHandler(self.handler) };
             if status != 0 {
-                eprintln!("lens: Could not remove the hotkey handler (macOS status {status})");
+                eprintln!(
+                    "finalsight: Could not remove the hotkey handler (macOS status {status})"
+                );
                 if let Some(callback) = self.callback.take() {
                     let _ = Box::leak(callback);
                 }

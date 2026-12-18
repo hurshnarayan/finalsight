@@ -2,10 +2,12 @@
 
 #![cfg(target_os = "linux")]
 
+mod cursor;
+
 use std::os::fd::{AsFd, OwnedFd};
 
 use arboard::Clipboard;
-use lens_core::{Error, Overlay, Rect, Result, RgbaImage};
+use finalsight_core::{Error, Overlay, Rect, Result, RgbaImage};
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::Event;
 use x11rb::protocol::{
@@ -15,6 +17,8 @@ use x11rb::protocol::{
 };
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
+
+pub use cursor::GnomePointer;
 
 pub enum PointerInput {
     Click(f32, f32),
@@ -31,6 +35,7 @@ pub struct XwaylandOverlay {
     gc: xproto::Gcontext,
     pixmap: Option<xproto::Pixmap>,
     size: (u16, u16),
+    input_regions: Vec<Rect>,
     position: (i32, i32),
     visible: bool,
     pixels: Vec<u8>,
@@ -172,6 +177,7 @@ impl XwaylandOverlay {
             gc,
             pixmap: None,
             size: (0, 0),
+            input_regions: Vec::new(),
             position: (0, 0),
             visible: false,
             pixels: Vec::new(),
@@ -231,17 +237,7 @@ impl XwaylandOverlay {
         Ok((bounds.width.into(), bounds.height.into()))
     }
 
-    pub fn pointer_position(&self) -> Result<(f32, f32)> {
-        let reply = self
-            .conn
-            .query_pointer(self.root)
-            .map_err(x11_error)?
-            .reply()
-            .map_err(x11_error)?;
-        Ok((reply.root_x.into(), reply.root_y.into()))
-    }
-
-    pub fn set_input_regions(&mut self, regions: &[Rect]) -> Result<()> {
+    fn set_input_regions(&mut self, regions: &[Rect]) -> Result<()> {
         let rectangles: Vec<_> = regions
             .iter()
             .map(|rect| xproto::Rectangle {
@@ -251,6 +247,11 @@ impl XwaylandOverlay {
                 height: rect.height as u16,
             })
             .collect();
+        if self.visible && self.input_regions.is_empty() && !regions.is_empty() {
+            // Mutter can retain the empty input region on a mapped XWayland surface.
+            // Remap on return to interactive mode to publish the new region.
+            self.hide()?;
+        }
         self.conn
             .shape_rectangles(
                 shape::SO::SET,
@@ -263,11 +264,33 @@ impl XwaylandOverlay {
             )
             .map_err(x11_error)?
             .check()
-            .map_err(x11_error)
+            .map_err(x11_error)?;
+        self.input_regions.clear();
+        self.input_regions.extend_from_slice(regions);
+        Ok(())
     }
 
-    pub fn show_premultiplied_at(&mut self, image: &RgbaImage, x: i32, y: i32) -> Result<()> {
-        self.show_at(image, (x, y), true)
+    /// Update a mapped cue's position using its existing backing pixmap.
+    pub fn move_visible_to(&mut self, x: i32, y: i32) -> Result<()> {
+        if self.visible && self.position != (x, y) {
+            self.conn
+                .configure_window(self.window, &xproto::ConfigureWindowAux::new().x(x).y(y))
+                .map_err(x11_error)?
+                .check()
+                .map_err(x11_error)?;
+            self.position = (x, y);
+        }
+        Ok(())
+    }
+
+    pub fn show_premultiplied_at(
+        &mut self,
+        image: &RgbaImage,
+        x: i32,
+        y: i32,
+        regions: &[Rect],
+    ) -> Result<()> {
+        self.show_at(image, (x, y), true, regions)
     }
 }
 
@@ -284,6 +307,7 @@ impl XwaylandOverlay {
         image: &RgbaImage,
         position: (i32, i32),
         premultiplied: bool,
+        regions: &[Rect],
     ) -> Result<()> {
         let width = u16::try_from(image.width()).map_err(x11_error)?;
         let height = u16::try_from(image.height()).map_err(x11_error)?;
@@ -325,6 +349,11 @@ impl XwaylandOverlay {
                 .check()
                 .map_err(x11_error)?;
             self.position = position;
+        }
+        // XWayland clips the input region against the current window bounds. Set it
+        // after resizing so newly exposed controls can receive pointer events.
+        if size_changed || self.input_regions != regions {
+            self.set_input_regions(regions)?;
         }
 
         let pixmap = self.pixmap.expect("configured XWayland backing pixmap");
@@ -405,7 +434,7 @@ impl Overlay for XwaylandOverlay {
         }
         let x = u32::from(self.screen_width).saturating_sub(image.width() + 12);
         let y = 12.min(u32::from(self.screen_height).saturating_sub(image.height()));
-        self.show_at(image, (x as i32, y as i32), false)
+        self.show_at(image, (x as i32, y as i32), false, &[])
     }
 
     fn hide(&mut self) -> Result<()> {
@@ -422,7 +451,7 @@ impl Overlay for XwaylandOverlay {
 
     fn set_click_through(&mut self, enabled: bool) -> Result<()> {
         if enabled {
-            Ok(())
+            self.set_input_regions(&[])
         } else {
             Err(Error::new("The GNOME overlay uses keyboard shortcuts"))
         }
@@ -499,6 +528,43 @@ mod tests {
             before
         );
         overlay.set_input_regions(&[]).unwrap();
+        let larger = RgbaImage::new(660, 300);
+        overlay
+            .show_premultiplied_at(
+                &larger,
+                0,
+                0,
+                &[Rect {
+                    x: 610,
+                    y: 260,
+                    width: 34,
+                    height: 28,
+                }],
+            )
+            .unwrap();
+        let input = overlay
+            .conn
+            .shape_get_rectangles(overlay.window, shape::SK::INPUT)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let [region] = input.rectangles.as_slice() else {
+            panic!("resized window did not restore its input rectangle");
+        };
+        assert_eq!(
+            (region.x, region.y, region.width, region.height),
+            (610, 260, 34, 28)
+        );
+        assert_eq!(
+            overlay
+                .conn
+                .get_input_focus()
+                .unwrap()
+                .reply()
+                .unwrap()
+                .focus,
+            before
+        );
         overlay.hide().unwrap();
         assert_eq!(
             overlay

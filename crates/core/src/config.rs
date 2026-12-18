@@ -23,6 +23,7 @@ pub struct Config {
     pub hotkeys: Hotkeys,
     pub mock: bool,
     pub log_to_disk: bool,
+    pub cursor_cue: bool,
     #[serde(skip)]
     manual_api_key: Option<String>,
 }
@@ -66,6 +67,18 @@ impl Config {
             .and_then(|raw| normalize_manual_api_key(&raw).ok());
     }
 
+    /// Use Google's Gemini OpenAI-compatible endpoint and default model.
+    pub fn select_provider_gemini(&mut self) {
+        self.api_base_url = GEMINI_API_BASE_URL.into();
+        self.model = GEMINI_MODEL.into();
+    }
+
+    /// Use the default OpenAI endpoint and model.
+    pub fn select_provider_openai(&mut self) {
+        self.api_base_url = DEFAULT_API_BASE_URL.into();
+        self.model = DEFAULT_OPENAI_MODEL.into();
+    }
+
     /// Save a manually entered API key into `0o600` `lens.key` beside `config_path`.
     pub fn save_manual_api_key(&mut self, config_path: &Path, raw: &str) -> Result<()> {
         let key = normalize_manual_api_key(raw)?;
@@ -89,7 +102,7 @@ impl Config {
         Ok(())
     }
 
-    /// Effective API key from `LENS_API_KEY` env override or manually saved `lens.key`.
+    /// Effective API key from the environment or the manually saved key.
     pub fn effective_api_key(&self) -> Option<String> {
         env_api_key().or_else(|| self.manual_api_key.clone())
     }
@@ -102,12 +115,20 @@ impl Config {
     /// Non-secret status label suitable for the Settings UI.
     pub fn api_key_status(&self) -> &'static str {
         if env_api_key().is_some() {
-            "Env (LENS_API_KEY)"
+            "Environment"
         } else if self.manual_api_key.is_some() {
             "Saved (lens.key)"
         } else {
             "Not set"
         }
+    }
+
+    /// Hostname for Settings. Omit URL credentials, paths, and other parameters.
+    pub fn endpoint_host(&self) -> String {
+        reqwest::Url::parse(&self.api_base_url)
+            .ok()
+            .and_then(|url| url.host_str().map(str::to_owned))
+            .unwrap_or_else(|| "Unavailable".into())
     }
 
     /// Atomically replace the config with validated settings.
@@ -117,24 +138,25 @@ impl Config {
         Ok(())
     }
 
-    /// Apply optional `LENS_*` runtime overrides without touching `config.json`.
+    /// Apply optional Finalsight runtime overrides without touching `config.json`.
     pub fn apply_env(&mut self) -> Result<()> {
         self.apply_env_with(|key| std::env::var(key).ok())
     }
 
     fn apply_env_with(&mut self, mut get: impl FnMut(&str) -> Option<String>) -> Result<()> {
         let non_empty = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
-        if let Some(url) = non_empty(get("LENS_API_BASE_URL")) {
+        let mut pick = |primary, legacy| non_empty(get(primary)).or_else(|| non_empty(get(legacy)));
+        if let Some(url) = pick("FINALSIGHT_API_BASE_URL", "LENS_API_BASE_URL") {
             self.api_base_url = url;
         }
-        if let Some(model) = non_empty(get("LENS_MODEL")) {
+        if let Some(model) = pick("FINALSIGHT_MODEL", "LENS_MODEL") {
             self.model = model;
         }
-        if let Some(mock) = non_empty(get("LENS_MOCK")) {
+        if let Some(mock) = pick("FINALSIGHT_MOCK", "LENS_MOCK") {
             self.mock = match mock.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" => true,
                 "false" | "0" => false,
-                _ => return Err(Error::new("LENS_MOCK must be true or false")),
+                _ => return Err(Error::new("FINALSIGHT_MOCK must be true or false")),
             };
         }
         self.validate()
@@ -162,11 +184,76 @@ impl Config {
     }
 }
 
-fn env_api_key() -> Option<String> {
-    std::env::var("LENS_API_KEY")
-        .ok()
-        .map(|key| key.trim().to_owned())
-        .filter(|key| !key.is_empty())
+const DEFAULT_API_BASE_URL: &str = "https://api.openai.com";
+const DEFAULT_OPENAI_MODEL: &str = "gpt-4o-mini";
+const GEMINI_API_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai/";
+const GEMINI_MODEL: &str = "gemini-2.5-flash";
+
+const DOTENV_KEYS: [&str; 8] = [
+    "FINALSIGHT_API_BASE_URL",
+    "FINALSIGHT_MODEL",
+    "FINALSIGHT_MOCK",
+    "FINALSIGHT_API_KEY",
+    "LENS_API_BASE_URL",
+    "LENS_MODEL",
+    "LENS_MOCK",
+    "LENS_API_KEY",
+];
+
+/// Load supported keys from `.env` files into the process environment.
+/// Earlier files and existing environment variables take priority.
+pub fn apply_dotenv_files(paths: &[PathBuf]) {
+    for path in paths {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for (key, value) in parse_dotenv(&text) {
+            if std::env::var_os(&key).is_none() {
+                std::env::set_var(key, value);
+            }
+        }
+    }
+}
+
+fn parse_dotenv(text: &str) -> Vec<(String, String)> {
+    let mut values = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let line = line.strip_prefix("export ").unwrap_or(line);
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let key = key.trim();
+        if !DOTENV_KEYS.contains(&key) {
+            continue;
+        }
+        let mut value = value.trim();
+        let bytes = value.as_bytes();
+        if value.len() >= 2 {
+            let first = bytes[0];
+            if (first == b'"' || first == b'\'') && bytes[value.len() - 1] == first {
+                value = &value[1..value.len() - 1];
+            }
+        }
+        if !value.is_empty() {
+            values.push((key.to_owned(), value.to_owned()));
+        }
+    }
+    values
+}
+
+pub(crate) fn env_api_key() -> Option<String> {
+    ["FINALSIGHT_API_KEY", "LENS_API_KEY"]
+        .into_iter()
+        .find_map(|name| {
+            std::env::var(name)
+                .ok()
+                .map(|key| key.trim().to_owned())
+                .filter(|key| !key.is_empty())
+        })
 }
 
 fn normalize_manual_api_key(raw: &str) -> Result<String> {
@@ -239,6 +326,7 @@ impl Default for Config {
             hotkeys: Hotkeys::default(),
             mock: false,
             log_to_disk: false,
+            cursor_cue: true,
             manual_api_key: None,
         }
     }
@@ -294,7 +382,8 @@ mod tests {
         fn new() -> Self {
             static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
             let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("lens-test-{}-{id}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("finalsight-test-{}-{id}", std::process::id()));
             fs::create_dir(&path).expect("create test directory");
             Self(path)
         }
@@ -371,9 +460,10 @@ mod tests {
         let mut config = Config::default();
         config
             .apply_env_with(|key| match key {
-                "LENS_API_BASE_URL" => Some("http://127.0.0.1:11434".into()),
-                "LENS_MODEL" => Some("   ".into()),
-                "LENS_MOCK" => Some("true".into()),
+                "FINALSIGHT_API_BASE_URL" => Some("http://127.0.0.1:11434".into()),
+                "FINALSIGHT_MODEL" => Some("   ".into()),
+                "LENS_MOCK" => Some("false".into()),
+                "FINALSIGHT_MOCK" => Some("true".into()),
                 _ => None,
             })
             .expect("apply env");
@@ -384,7 +474,36 @@ mod tests {
         let err = config
             .apply_env_with(|key| (key == "LENS_MOCK").then(|| "maybe".into()))
             .expect_err("reject invalid LENS_MOCK");
-        assert_eq!(err.to_string(), "LENS_MOCK must be true or false");
+        assert_eq!(err.to_string(), "FINALSIGHT_MOCK must be true or false");
+    }
+
+    #[test]
+    fn dotenv_reads_only_supported_keys_and_strips_quotes() {
+        let values = parse_dotenv(
+            "# comment\nFINALSIGHT_API_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/\nPATH=/bad\nexport FINALSIGHT_MODEL=\"gemini-2.5-flash\"\nLENS_MOCK=\nLENS_API_KEY='key'\n",
+        );
+        assert_eq!(
+            values,
+            [
+                (
+                    "FINALSIGHT_API_BASE_URL".to_owned(),
+                    "https://generativelanguage.googleapis.com/v1beta/openai/".to_owned()
+                ),
+                ("FINALSIGHT_MODEL".to_owned(), "gemini-2.5-flash".to_owned()),
+                ("LENS_API_KEY".to_owned(), "key".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn provider_selection_sets_endpoint_and_model() {
+        let mut config = Config::default();
+        config.select_provider_gemini();
+        assert_eq!(config.api_base_url, GEMINI_API_BASE_URL);
+        assert_eq!(config.model, GEMINI_MODEL);
+        config.select_provider_openai();
+        assert_eq!(config.api_base_url, DEFAULT_API_BASE_URL);
+        assert_eq!(config.model, DEFAULT_OPENAI_MODEL);
     }
 
     #[test]

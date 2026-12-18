@@ -80,7 +80,7 @@ impl Inference {
             .map_err(|error| Error::new(format!("Could not start inference runtime. {error}")))?;
         let (next, receive) = watch::channel(None);
         std::thread::Builder::new()
-            .name("lens-inference".into())
+            .name("finalsight-inference".into())
             .spawn(move || runtime.block_on(run_worker(provider, receive)))
             .map_err(|error| Error::new(format!("Could not start inference worker. {error}")))?;
         Ok(Self { next })
@@ -273,14 +273,10 @@ fn loopback(url: &Url) -> bool {
 }
 
 fn api_key(endpoint: &Url, stored_key: Option<&str>) -> Result<Option<String>> {
-    let key = std::env::var("LENS_API_KEY")
-        .ok()
-        .map(|key| key.trim().to_owned())
-        .filter(|key| !key.is_empty())
-        .or_else(|| stored_key.map(str::to_owned));
+    let key = crate::config::env_api_key().or_else(|| stored_key.map(str::to_owned));
     if key.is_none() && !loopback(endpoint) {
         return Err(Error::new(
-            "Set LENS_API_KEY or paste a key in Settings, or enable mock mode",
+            "Set FINALSIGHT_API_KEY or paste a key in Settings, or enable mock mode",
         ));
     }
     Ok(key)
@@ -528,11 +524,12 @@ mod tests {
     #[ignore = "requires the local Bun SSE fixture"]
     fn live_sse_replaces_the_active_request() {
         let config = serde_json::from_value(json!({
-            "apiBaseUrl": std::env::var("LENS_TEST_ENDPOINT").expect("fixture URL"),
+            "apiBaseUrl": std::env::var("FINALSIGHT_TEST_ENDPOINT").expect("fixture URL"),
             "model": "fixture-model"
         }))
         .expect("live config");
-        let prompt = PathBuf::from(std::env::var_os("LENS_TEST_PROMPT").expect("fixture prompt"));
+        let prompt =
+            PathBuf::from(std::env::var_os("FINALSIGHT_TEST_PROMPT").expect("fixture prompt"));
         let inference = Inference::new(&config, prompt).expect("live worker");
         let shots = vec![Arc::from(&[1, 2, 3][..])];
         let first = start(&inference, shots.clone());
