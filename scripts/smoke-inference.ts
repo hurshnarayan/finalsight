@@ -19,15 +19,20 @@ const server = Bun.serve({
     assert.equal(new URL(request.url).pathname, "/v1/chat/completions");
     assert.equal(request.method, "POST");
     assert.equal(request.headers.get("authorization"), `Bearer ${credential}`);
-    assert.deepEqual(await request.json(), {
-      model: "fixture-model",
-      stream: true,
-      stream_options: { include_usage: true },
-      messages: [
-        { role: "system", content: promptText },
-        { role: "user", content: [{ type: "image_url", image_url: { url: "data:image/jpeg;base64,AQID" } }] },
-      ],
+    const parsed = await request.json();
+    assert.equal(parsed.model, "fixture-model");
+    assert.equal(parsed.stream, true);
+    assert.deepEqual(parsed.stream_options, { include_usage: true });
+    assert.equal(parsed.messages.length, 2);
+    assert.deepEqual(parsed.messages[0], { role: "system", content: promptText });
+    assert.equal(parsed.messages[1].role, "user");
+    assert.equal(parsed.messages[1].content.length, 2);
+    assert.deepEqual(parsed.messages[1].content[0], {
+      type: "image_url",
+      image_url: { url: "data:image/jpeg;base64,AQID", detail: "high" },
     });
+    assert.equal(parsed.messages[1].content[1].type, "text");
+    assert.ok(parsed.messages[1].content[1].text.includes("right-hand code editor"));
     const first = ++requests === 1;
     const body = new ReadableStream({
       start(controller) {
