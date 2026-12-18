@@ -1,5 +1,5 @@
 [package]
-name = "lens"
+name = "finalsight"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,10 +8,10 @@ rust-version.workspace = true
 experimental = []
 
 [dependencies]
-lens-core = { path = "../core" }
+finalsight-core = { path = "../core" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 dispatch2 = "0.3"
 objc2 = "0.6"
-lens-capture-mac = { path = "../capture-mac" }
-lens-overlay-mac = { path = "../overlay-mac" }
+finalsight-capture-mac = { path = "../capture-mac" }
+finalsight-overlay-mac = { path = "../overlay-mac" }

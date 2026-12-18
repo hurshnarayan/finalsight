@@ -341,7 +341,7 @@ pub fn draw_settings_view_in(
     );
     tp.draw(
         frame,
-        "lens",
+        "Finalsight",
         13.0,
         Weight::SEMIBOLD,
         Rect {
@@ -405,7 +405,7 @@ pub fn draw_settings_view_in(
     }
     tp.draw(
         frame,
-        "Quit lens",
+        "Quit Finalsight",
         11.5,
         Weight::MEDIUM,
         Rect {
@@ -780,7 +780,7 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
         ("Toggle pass / scroll", &hk.toggle_click_through),
         ("Copy code", &hk.copy),
         ("New session", &hk.new_session),
-        ("Quit lens", &hk.quit),
+        ("Quit Finalsight", &hk.quit),
     ];
     let row_h = 34;
     draw_card(
@@ -1012,7 +1012,7 @@ pub fn draw_morph_menu_in(
         ("Cursor cue", None, cfg.cursor_cue_enabled, false),
         ("Hover notch", None, cfg.hover_notch_enabled, false),
         ("Settings…", None, false, false),
-        ("Quit lens", Some("⌃⇧Q"), false, true),
+        ("Quit Finalsight", Some("⌃⇧Q"), false, true),
     ];
 
     for (idx, (name, badge, active, danger)) in rows.iter().enumerate() {

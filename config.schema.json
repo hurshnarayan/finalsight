@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "lens configuration",
+  "title": "Finalsight configuration",
   "type": "object",
   "properties": {
     "apiBaseUrl": { "type": "string", "default": "https://api.openai.com" },

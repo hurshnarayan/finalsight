@@ -1,7 +1,7 @@
 /target/
 /dist/
 config.json
-.lens-config-*.tmp
+.finalsight-config-*.tmp
 /.env
 /.env.*
 !/.env.example

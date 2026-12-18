@@ -1,6 +1,6 @@
 //! macOS display, cursor, and hardware-notch geometry helpers.
 
-use lens_core::{Error, Result};
+use finalsight_core::{Error, Result};
 use objc2::rc::Retained;
 use objc2::{AnyThread, MainThreadMarker};
 use objc2_app_kit::{NSEvent, NSScreen};

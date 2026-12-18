@@ -1,1 +1,1 @@
-//! Wayland overlay backend for lens.
+//! Wayland overlay backend for finalsight.

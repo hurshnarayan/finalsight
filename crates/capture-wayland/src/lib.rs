@@ -1,1 +1,1 @@
-//! Wayland capture backend for lens.
+//! Wayland capture backend for finalsight.

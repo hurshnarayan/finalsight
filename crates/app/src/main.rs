@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use lens_core::{Config, Error, Inference};
+use finalsight_core::{Config, Error, Inference};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -13,7 +13,7 @@ fn main() -> ExitCode {
         } else {
             "stable"
         };
-        println!("lens {} ({channel})", env!("CARGO_PKG_VERSION"));
+        println!("finalsight {} ({channel})", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
 
@@ -23,7 +23,7 @@ fn main() -> ExitCode {
         println!("no backend");
     }
     let config = std::env::current_exe()
-        .map_err(|error| Error::new(format!("Could not find the lens executable. {error}")))
+        .map_err(|error| Error::new(format!("Could not find the finalsight executable. {error}")))
         .and_then(|exe| {
             let mut config = Config::load(&exe.with_file_name("config.json"))?;
             config.apply_env()?;
@@ -33,13 +33,13 @@ fn main() -> ExitCode {
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("lens: {error}");
+            eprintln!("finalsight: {error}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run(config: Config, check: bool) -> lens_core::Result<()> {
+fn run(config: Config, check: bool) -> finalsight_core::Result<()> {
     if config.mock {
         println!("MOCK MODE enabled. Network disabled.");
     } else if check {

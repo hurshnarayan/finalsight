@@ -58,24 +58,27 @@ impl Config {
         Ok(())
     }
 
-    /// Apply optional `LENS_*` runtime overrides without touching `config.json`.
+    /// Apply optional `FINALSIGHT_*` (or legacy `LENS_*`) runtime overrides without touching `config.json`.
     pub fn apply_env(&mut self) -> Result<()> {
         self.apply_env_with(|key| std::env::var(key).ok())
     }
 
     fn apply_env_with(&mut self, mut get: impl FnMut(&str) -> Option<String>) -> Result<()> {
         let non_empty = |value: Option<String>| value.filter(|v| !v.trim().is_empty());
-        if let Some(url) = non_empty(get("LENS_API_BASE_URL")) {
+        let mut pick = |primary: &str, legacy: &str| {
+            non_empty(get(primary)).or_else(|| non_empty(get(legacy)))
+        };
+        if let Some(url) = pick("FINALSIGHT_API_BASE_URL", "LENS_API_BASE_URL") {
             self.api_base_url = url;
         }
-        if let Some(model) = non_empty(get("LENS_MODEL")) {
+        if let Some(model) = pick("FINALSIGHT_MODEL", "LENS_MODEL") {
             self.model = model;
         }
-        if let Some(mock) = non_empty(get("LENS_MOCK")) {
+        if let Some(mock) = pick("FINALSIGHT_MOCK", "LENS_MOCK") {
             self.mock = match mock.trim().to_ascii_lowercase().as_str() {
                 "true" | "1" => true,
                 "false" | "0" => false,
-                _ => return Err(Error::new("LENS_MOCK must be true or false")),
+                _ => return Err(Error::new("FINALSIGHT_MOCK must be true or false")),
             };
         }
         self.validate()
@@ -102,7 +105,10 @@ impl Config {
 
         static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
         let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-        let temp = path.with_file_name(format!(".lens-config-{}-{id}.tmp", std::process::id()));
+        let temp = path.with_file_name(format!(
+            ".finalsight-config-{}-{id}.tmp",
+            std::process::id()
+        ));
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         #[cfg(unix)]
@@ -216,7 +222,8 @@ mod tests {
         fn new() -> Self {
             static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
             let id = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!("lens-test-{}-{id}", std::process::id()));
+            let path =
+                std::env::temp_dir().join(format!("finalsight-test-{}-{id}", std::process::id()));
             fs::create_dir(&path).expect("create test directory");
             Self(path)
         }
@@ -293,9 +300,9 @@ mod tests {
         let mut config = Config::default();
         config
             .apply_env_with(|key| match key {
-                "LENS_API_BASE_URL" => Some("http://127.0.0.1:11434".into()),
-                "LENS_MODEL" => Some("   ".into()),
-                "LENS_MOCK" => Some("true".into()),
+                "FINALSIGHT_API_BASE_URL" => Some("http://127.0.0.1:11434".into()),
+                "FINALSIGHT_MODEL" => Some("   ".into()),
+                "FINALSIGHT_MOCK" => Some("true".into()),
                 _ => None,
             })
             .expect("apply env");
@@ -304,8 +311,8 @@ mod tests {
         assert!(config.mock);
 
         let err = config
-            .apply_env_with(|key| (key == "LENS_MOCK").then(|| "maybe".into()))
-            .expect_err("reject invalid LENS_MOCK");
-        assert_eq!(err.to_string(), "LENS_MOCK must be true or false");
+            .apply_env_with(|key| (key == "FINALSIGHT_MOCK").then(|| "maybe".into()))
+            .expect_err("reject invalid FINALSIGHT_MOCK");
+        assert_eq!(err.to_string(), "FINALSIGHT_MOCK must be true or false");
     }
 }

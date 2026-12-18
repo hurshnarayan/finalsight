@@ -6,6 +6,6 @@ There are no finished stable (`vx.x.x`) releases yet. The first development pre-
 
 - Nonactivating dark-glass floating bar, screenshot stack, scrollable code tray, and `Try again` retry option when inference fails.
 - Minimal triangle cursor cue with blue idle state, subtle blue-green processing pulse, temporary red inline error pill, Accessibility cursor-size spacing, and instant `Shift+Option+X` hide.
-- Manual screenshot queue, nonactivating screenshot preview window, monochrome Settings panel, offline mock streaming, and environment-based `LENS_API_KEY` loading.
+- Manual screenshot queue, nonactivating screenshot preview window, monochrome Settings panel, offline mock streaming, and environment-based `FINALSIGHT_API_KEY` loading.
 
 Pre-release and experimental development builds always carry a `-dev` suffix (`vx.x.x-dev` / `vx.x.x-dev.N`), while approved stable releases use `vx.x.x` only. See [v0.1.0-dev release notes](docs/releases/v0.1.0-dev.md) for checksums, target scope, and known limitations.

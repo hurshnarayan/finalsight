@@ -154,6 +154,74 @@ dependencies = [
 ]
 
 [[package]]
+name = "finalsight"
+version = "0.1.0-dev"
+dependencies = [
+ "dispatch2",
+ "finalsight-capture-mac",
+ "finalsight-core",
+ "finalsight-overlay-mac",
+ "objc2",
+]
+
+[[package]]
+name = "finalsight-capture-mac"
+version = "0.1.0-dev"
+dependencies = [
+ "block2",
+ "dispatch2",
+ "finalsight-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-graphics",
+ "objc2-core-media",
+ "objc2-core-video",
+ "objc2-foundation",
+ "objc2-screen-capture-kit",
+]
+
+[[package]]
+name = "finalsight-capture-wayland"
+version = "0.1.0-dev"
+
+[[package]]
+name = "finalsight-capture-x11"
+version = "0.1.0-dev"
+
+[[package]]
+name = "finalsight-core"
+version = "0.1.0-dev"
+dependencies = [
+ "base64",
+ "cosmic-text",
+ "image",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tiny-skia",
+ "tokio",
+]
+
+[[package]]
+name = "finalsight-overlay-layer-shell"
+version = "0.1.0-dev"
+
+[[package]]
+name = "finalsight-overlay-mac"
+version = "0.1.0-dev"
+dependencies = [
+ "block2",
+ "finalsight-core",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+]
+
+[[package]]
+name = "finalsight-overlay-x11"
+version = "0.1.0-dev"
+
+[[package]]
 name = "find-msvc-tools"
 version = "0.1.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -532,74 +600,6 @@ dependencies = [
  "futures-util",
  "wasm-bindgen",
 ]
-
-[[package]]
-name = "lens"
-version = "0.1.0-dev"
-dependencies = [
- "dispatch2",
- "lens-capture-mac",
- "lens-core",
- "lens-overlay-mac",
- "objc2",
-]
-
-[[package]]
-name = "lens-capture-mac"
-version = "0.1.0-dev"
-dependencies = [
- "block2",
- "dispatch2",
- "lens-core",
- "objc2",
- "objc2-app-kit",
- "objc2-core-graphics",
- "objc2-core-media",
- "objc2-core-video",
- "objc2-foundation",
- "objc2-screen-capture-kit",
-]
-
-[[package]]
-name = "lens-capture-wayland"
-version = "0.1.0-dev"
-
-[[package]]
-name = "lens-capture-x11"
-version = "0.1.0-dev"
-
-[[package]]
-name = "lens-core"
-version = "0.1.0-dev"
-dependencies = [
- "base64",
- "cosmic-text",
- "image",
- "reqwest",
- "serde",
- "serde_json",
- "tiny-skia",
- "tokio",
-]
-
-[[package]]
-name = "lens-overlay-layer-shell"
-version = "0.1.0-dev"
-
-[[package]]
-name = "lens-overlay-mac"
-version = "0.1.0-dev"
-dependencies = [
- "block2",
- "lens-core",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
-]
-
-[[package]]
-name = "lens-overlay-x11"
-version = "0.1.0-dev"
 
 [[package]]
 name = "libc"

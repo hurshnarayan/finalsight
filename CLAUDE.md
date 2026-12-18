@@ -1,4 +1,4 @@
-# lens instructions
+# Finalsight instructions
 
 Read [AGENTS.md](AGENTS.md) for the canonical project rules, including the service and data-handling policy. Start each session with [progress.md](progress.md) and [ARCHITECTURE.md](ARCHITECTURE.md).
 

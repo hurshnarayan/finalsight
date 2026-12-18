@@ -1,4 +1,4 @@
-# lens keyboard shortcuts
+# Finalsight keyboard shortcuts
 
 All shortcuts work globally while your browser stays in fullscreen. The overlay panel never activates or steals focus from your browser.
 
@@ -26,7 +26,7 @@ On macOS, `Ctrl` means the **Control** key (`⌃`), not **Command** (`⌘`).
 
 ## Contextual Preview Keys (Active Only While QuickLook Preview Is Open)
 
-While full-screen Preview is open (and **only** while Preview is open), `lens` temporarily claims these keys so you can triage screenshots rapidly without touching the mouse and without stealing focus from your browser:
+While full-screen Preview is open (and **only** while Preview is open), Finalsight temporarily claims these keys so you can triage screenshots rapidly without touching the mouse and without stealing focus from your browser:
 
 | Key | Action | What it does |
 | --- | --- | --- |
@@ -76,14 +76,14 @@ Every surface — floating notch pill, expanded notch card, Morph Menu, Settings
 
 ### Scrolling a long answer without leaving the browser
 
-- By default, `lens` starts in **Scroll mode** (`click_through = false`), so hovering the expanded card and scrolling with your trackpad or mouse works immediately.
+- By default, Finalsight starts in **Scroll mode** (`click_through = false`), so hovering the expanded card and scrolling with your trackpad or mouse works immediately.
 - Press `Ctrl+Shift+C` (or click the scroll/cursor icon in the footer) whenever you want clicks and scrolls to pass straight through the panel to the app underneath.
 
 ## Customizing shortcuts
 
-Edit the `hotkeys` section of `config.json` beside the `lens` executable (for development builds, `target/debug/config.json`) and restart `lens`.
+Edit the `hotkeys` section of `config.json` beside the `finalsight` executable (for development builds, `target/debug/config.json`) and restart `finalsight`.
 
 - Supported modifiers: `Ctrl` (`Control`), `Shift`, `Alt` (`Option`), `Cmd` (`Command`).
 - Supported keys: `Space`, `Enter` (`Return`), `Backspace`, `Delete`, `Tab`, `Escape` (`Esc`), `Left`, `Right`, `Down`, `Up`, `A`-`Z`, and `0`-`9`.
-- Shortcuts are registered exclusively on macOS. If another app or an already-running `lens` process holds a shortcut, startup reports `macOS status -9878` for that shortcut; quit the other instance or change the key in `config.json`.
+- Shortcuts are registered exclusively on macOS. If another app or an already-running `finalsight` process holds a shortcut, startup reports `macOS status -9878` for that shortcut; quit the other instance or change the key in `config.json`.
 - Key remapping tools (such as Karabiner-Elements) can intercept physical `Control+Shift` combinations before macOS delivers them. If a default shortcut does not fire from your keyboard, rebind it in `config.json` to an unused combination such as `Cmd+Alt+...` or `Ctrl+Alt+...`.

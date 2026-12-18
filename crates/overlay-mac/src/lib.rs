@@ -1,4 +1,4 @@
-//! macOS overlay backend for lens.
+//! macOS overlay backend for finalsight.
 
 #[cfg(target_os = "macos")]
 mod hotkeys;

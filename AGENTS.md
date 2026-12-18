@@ -1,4 +1,4 @@
-# lens engineering instructions
+# Finalsight engineering instructions
 
 ## Start here
 
@@ -9,7 +9,7 @@ Use the installed `caveman` skill in `full` mode for responses unless the user r
 ## Development
 
 - Use Rust 2021 and keep one Cargo workspace. macOS comes first, experimental Wayland second. X11 crates are placeholders. Keep the overlay nonactivating and keep native FFI in the owning backend, behind target cfg. Document each unsafe block with `// SAFETY:`. Keep Tokio in inference and the UI synchronous.
-- Use desktop APIs under ordinary user privileges. Browser extensions, injection, drivers and elevated permissions are out of scope. Respond to hotkeys and the `lens capture` socket. The 700 ms debounce is the only application timer for scheduling work. Probe backend capabilities once per startup or explicit `--check`. Keep page detection, polling and automatic capture out of the runtime.
+- Use desktop APIs under ordinary user privileges. Browser extensions, injection, drivers and elevated permissions are out of scope. Respond to hotkeys and the `finalsight capture` socket. The 700 ms debounce is the only application timer for scheduling work. Probe backend capabilities once per startup or explicit `--check`. Keep page detection, polling and automatic capture out of the runtime.
 - Keep capture to the target monitor or supported focused-window bounds. The app displays and copies generated code. Region selection, separate OCR, audio, microphone input, running code or tests, and further multi-monitor management are out of scope.
 - Use mise for pinned tools, just for project tasks, Bun for scripts, and `Cargo.lock` for locked builds. Use `just` for packaging. Ask before installing system dependencies or changing system settings.
 - Trace behavior before editing. Keep ownership and resource lifetimes explicit. Prefer existing or native APIs. Evaluate new dependencies for maintenance, license, security, size, runtime costs, transitive dependencies and target support. Ask before adding a crate outside the product allowlist or making a major dependency or architecture choice.
@@ -26,7 +26,7 @@ Use the installed `caveman` skill in `full` mode for responses unless the user r
 ## Services, security and privacy
 
 - Local and hosted solutions are both valid. For cloud services, external APIs, databases, authentication, object storage, hosted AI and analytics, evaluate latency, scale, availability, operational cost, maintenance, security, privacy and user experience. Choose the smallest suitable setup and avoid unnecessary vendor lock-in.
-- Make collection and network transfers intentional and transparent. Document the recipient, fields, purpose, retention, deletion options and user controls. Minimize sensitive data and obtain any required consent. Use synthetic data in tests and benchmarks. Screenshots in the current lens workflow stay in memory and full images go only to the configured inference endpoint when the user triggers a request.
+- Make collection and network transfers intentional and transparent. Document the recipient, fields, purpose, retention, deletion options and user controls. Minimize sensitive data and obtain any required consent. Use synthetic data in tests and benchmarks. Screenshots in the current Finalsight workflow stay in memory and full images go only to the configured inference endpoint when the user triggers a request.
 - Keep secrets out of source, Git, logs, fixtures and artifacts. Use platform-protected storage or a secure runtime secret provider. Validate settings and external responses. Apply appropriate transport security, timeouts, cancellation, rate and cost limits, bounded retries and actionable errors. Plan for outages and credential revocation when a service needs them.
 
 ## Git authorization and authorship

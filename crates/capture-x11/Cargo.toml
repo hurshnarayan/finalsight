@@ -1,5 +1,5 @@
 [package]
-name = "lens-capture-x11"
+name = "finalsight-capture-x11"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

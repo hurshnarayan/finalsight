@@ -9,17 +9,17 @@
 - `crates/overlay-x11` is a compile-only placeholder.
 - `crates/overlay-layer-shell` owns the experimental top-right overlay, GlobalShortcuts portal, and GNOME floating fallback. An empty Wayland input region enables click-through.
 - `crates/overlay-mac` owns the nonactivating NSPanel, fullscreen Spaces behavior, click-through, and RegisterEventHotKey shortcuts.
-- `crates/app` probes at runtime, reports capabilities at startup and via `--check`, and runs the synchronous hotkey, clipboard, and overlay loop. It owns the experimental `lens capture` socket.
+- `crates/app` probes at runtime, reports capabilities at startup and via `--check`, and runs the synchronous hotkey, clipboard, and overlay loop. It owns the experimental `finalsight capture` socket.
 
 ## Status and requirements
 
-The module plan describes the target architecture. The workspace has JSON settings, an in-memory shot buffer, and a macOS backend for user-triggered capture, hotkeys and a status panel. lens is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
+The module plan describes the target architecture. The workspace has JSON settings, an in-memory shot buffer, and a macOS backend for user-triggered capture, hotkeys and a status panel. Finalsight is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
 
 The first target is macOS 13+ on Apple silicon and Intel. Experimental Wayland comes next on Linux x86-64. Verify the macOS 13 capture path and behavior on each hardware and OS combination before advertising support. Wayland capabilities depend on the compositor and portal versions. Low idle CPU, bounded capture memory and prompt input response matter on both targets.
 
 ## Lifecycle and concurrency
 
-Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. After registering shortcuts, it waits for hotkeys or the experimental `lens capture` socket. The 700 ms debounce is the only timer that schedules application work. There is no page detection, polling or automatic capture. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. The debounce or send hotkey submits the ordered buffer. Mock mode delivers ready chunks through the same SSE parser. A static gradient appears while waiting and changes only when an event updates the panel.
+Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. After registering shortcuts, it waits for hotkeys or the experimental `finalsight capture` socket. The 700 ms debounce is the only timer that schedules application work. There is no page detection, polling or automatic capture. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. The debounce or send hotkey submits the ordered buffer. Mock mode delivers ready chunks through the same SSE parser. A static gradient appears while waiting and changes only when an event updates the panel.
 
 The app owns the synchronous UI loop, session and panel state. An inference worker owns a single-thread Tokio runtime and the HTTP stream. Its mailbox retains only the latest request. Replacing or clearing it drops the active HTTP future. An accepted new JPEG or a session edit invalidates the current response. The UI ignores events from an earlier request revision. Release captured frames, registered shortcuts, requests and graphics resources on completion, cancellation or shutdown. Report permission, capture and inference failures inline when possible. Use startup diagnostics when the panel is unavailable.
 
@@ -31,7 +31,7 @@ The current product design uses in-memory screenshots and response state, JSON s
 
 Hosted and local endpoints use the same integration. Additional services need a product reason and the evaluation in [AGENTS.md](AGENTS.md). Document the endpoint, data received, retention and user controls before shipping. Use secure transport for remote endpoints and protect credentials. Keep screenshot contents, credentials and model output out of diagnostics. The request deadline is 30 s. Cancellation and no automatic retry are the starting policy for avoiding duplicate work and charges. Revisit rate limits, error handling and budgets if usage warrants it.
 
-Development and standalone builds use `config.json` beside the executable. First run publishes complete defaults without overwriting a file another instance just created. Saves validate before atomically replacing settings. `apiKey` is an empty compatibility field. Real keys come from the `LENS_API_KEY` environment variable and request errors omit the endpoint URL and provider body. Live requests use HTTPS except for loopback and reject redirects. Live inference reads `system_prompt.txt` beside the executable, with an embedded default for first use. A signed macOS bundle needs an isolated writable settings location outside its signed files before packaging.
+Development and standalone builds use `config.json` beside the executable. First run publishes complete defaults without overwriting a file another instance just created. Saves validate before atomically replacing settings. `apiKey` is an empty compatibility field. Real keys come from the `FINALSIGHT_API_KEY` (or legacy `LENS_API_KEY`) environment variable and request errors omit the endpoint URL and provider body. Live requests use HTTPS except for loopback and reject redirects. Live inference reads `system_prompt.txt` beside the executable, with an embedded default for first use. A signed macOS bundle needs an isolated writable settings location outside its signed files before packaging.
 
 ## Dependencies and performance
 
@@ -41,7 +41,7 @@ Release the source image after encoding. Keep at most ten compressed shots and a
 
 ## Build channels
 
-Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both read their compiled version (`env!("CARGO_PKG_VERSION")`) from `Cargo.toml`, reporting `lens <version> (<channel>)` via `--version` and showing `Version <version>` in the Settings sidebar. Unreleased, dev, and experimental builds/releases use `-dev` (`vx.x.x-dev` or `vx.x.x-dev.N` tags, e.g., `0.1.0-dev`), while approved stable releases use bare `vx.x.x` only. `just verify-stable` checks the executable intended for stable packaging and rejects both `-dev` prerelease versions and the `experimental` channel. Future bundles must use distinct identities and preferences.
+Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both read their compiled version (`env!("CARGO_PKG_VERSION")`) from `Cargo.toml`, reporting `finalsight <version> (<channel>)` via `--version` and showing `Version <version>` in the Settings sidebar. Unreleased, dev, and experimental builds/releases use `-dev` (`vx.x.x-dev` or `vx.x.x-dev.N` tags, e.g., `0.1.0-dev`), while approved stable releases use bare `vx.x.x` only. `just verify-stable` checks the executable intended for stable packaging and rejects both `-dev` prerelease versions and the `experimental` channel. Future bundles must use distinct identities and preferences.
 
 ## Trait contracts
 

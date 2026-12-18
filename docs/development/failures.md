@@ -20,6 +20,6 @@ Keep each record open until the original reproduction passes and relevant regres
 
 ## FAIL-003 — Recorder visibility is capture-source dependent
 
-- **Status.** Platform limitation. macOS sets the legacy window preference. Actual lens panel visibility in OBS is unverified. Blocks claims of universal recording exclusion.
+- **Status.** Platform limitation. macOS sets the legacy window preference. Actual Finalsight panel visibility in OBS is unverified. Blocks claims of universal recording exclusion.
 - **Evidence.** Apple calls `NSWindow.SharingType.none` legacy and unused. OBS macOS Screen Capture uses ScreenCaptureKit. Wayland full-output capture reads the composited output through the compositor. [Apple AppKit](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none) · [OBS macOS Screen Capture](https://obsproject.com/kb/macos-screen-capture-source) · [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
-- **Verification.** Show the lens panel over a fullscreen browser. In OBS, record the display, then record the browser window with the applicable source. Record the OS, compositor where applicable, OBS version, source and whether the panel appears. A visible panel in Wayland full-output capture is an expected result.
+- **Verification.** Show the Finalsight panel over a fullscreen browser. In OBS, record the display, then record the browser window with the applicable source. Record the OS, compositor where applicable, OBS version, source and whether the panel appears. A visible panel in Wayland full-output capture is an expected result.

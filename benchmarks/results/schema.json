@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "lens benchmark result",
+  "title": "Finalsight benchmark result",
   "type": "object",
   "required": ["commit", "dirty", "version", "build", "hardware", "os", "versions", "workload", "configuration", "fixtures", "iterations", "warmup", "metrics", "limitations"],
   "properties": {

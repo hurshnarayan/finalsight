@@ -1,5 +1,5 @@
 [package]
-name = "lens-overlay-layer-shell"
+name = "finalsight-overlay-layer-shell"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

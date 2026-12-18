@@ -1,4 +1,4 @@
-//! Shared contracts and application logic for lens.
+//! Shared contracts and application logic for finalsight.
 
 mod config;
 mod frame;

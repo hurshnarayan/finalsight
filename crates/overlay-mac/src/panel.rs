@@ -1,6 +1,6 @@
 use std::{cell::RefCell, ptr};
 
-use lens_core::{Error, Overlay, Result, RgbaImage};
+use finalsight_core::{Error, Overlay, Result, RgbaImage};
 use objc2::{
     define_class, msg_send, rc::Retained, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
 };

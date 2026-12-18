@@ -5,8 +5,8 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use dispatch2::{DispatchQueue, MainThreadBound};
-use lens_capture_mac::{CaptureTarget, MacCapture};
-use lens_core::{
+use finalsight_capture_mac::{CaptureTarget, MacCapture};
+use finalsight_core::{
     encode_shot, floating_bar_shows_solve, floating_hit_test, last_code_block, preview_hit_test,
     settings_window_hit_test, AppendShot, Config, CursorCueRenderer, CursorCueStyle, Error,
     FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay,
@@ -14,7 +14,7 @@ use lens_core::{
     SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W,
     FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
-use lens_overlay_mac::{
+use finalsight_overlay_mac::{
     copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor, cursor_screen,
     request_quit, run_hotkeys, set_preview_keys, Action, FloatingHudWindow, FrameTicker,
     MacOverlay,
@@ -192,7 +192,7 @@ impl Session {
                 PillMode::Attention,
                 ATTENTION_TTL,
             );
-            eprintln!("lens: {error}");
+            eprintln!("finalsight: {error}");
         } else {
             self.saved_until = Some(Instant::now() + SAVED_FLASH_TTL);
         }
@@ -487,7 +487,7 @@ impl Session {
         self.hover_hit = None;
         self.ticker.stop();
         if let Err(error) = self.overlay.hide() {
-            eprintln!("lens: {error}");
+            eprintln!("finalsight: {error}");
         }
         self.cursor_window.hide();
         self.visible = true;
@@ -520,10 +520,10 @@ impl Session {
                     .settings_window
                     .show_centered_premultiplied(self.main, &img, scale)
                 {
-                    eprintln!("lens: Could not display settings window. {error}");
+                    eprintln!("finalsight: Could not display settings window. {error}");
                 }
             }
-            Err(error) => eprintln!("lens: Could not render settings window. {error}"),
+            Err(error) => eprintln!("finalsight: Could not render settings window. {error}"),
         }
     }
 
@@ -677,7 +677,7 @@ impl Session {
                 .preview_window
                 .show_frame_premultiplied(screen.frame, &img, 1.0)
             {
-                eprintln!("lens: Could not display preview. {err}");
+                eprintln!("finalsight: Could not display preview. {err}");
             }
         }
     }
@@ -750,7 +750,7 @@ impl Session {
         self.cursor_error_until = None;
         self.cursor_last_render = None;
         if let Err(error) = self.overlay.hide() {
-            eprintln!("lens: {error}");
+            eprintln!("finalsight: {error}");
         }
         self.cursor_window.hide();
     }
@@ -1053,7 +1053,7 @@ impl Session {
             match shown {
                 Ok(()) => self.floating_uploaded = true,
                 Err(error) => {
-                    eprintln!("lens: Could not display floating bar. {error}");
+                    eprintln!("finalsight: Could not display floating bar. {error}");
                 }
             }
         }
@@ -1111,7 +1111,7 @@ impl Session {
                             self.cursor_last_render = Some(key);
                         }
                         Err(error) => {
-                            eprintln!("lens: Could not display the cursor cue. {error}");
+                            eprintln!("finalsight: Could not display the cursor cue. {error}");
                         }
                     }
                 }
@@ -1140,8 +1140,11 @@ pub fn run(config: Config, check: bool) -> Result<()> {
 
     let main =
         MainThreadMarker::new().ok_or_else(|| Error::new("The overlay needs the main thread"))?;
-    let exe = std::env::current_exe()
-        .map_err(|error| Error::new(format!("Could not locate the lens executable. {error}")))?;
+    let exe = std::env::current_exe().map_err(|error| {
+        Error::new(format!(
+            "Could not locate the finalsight executable. {error}"
+        ))
+    })?;
     let config_path = exe.with_file_name("config.json");
     let prompt_path = exe.with_file_name("system_prompt.txt");
     let generation = Arc::new(AtomicU64::new(0));
@@ -1443,7 +1446,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
 
     let capture_session = Arc::clone(&session);
     std::thread::Builder::new()
-        .name("lens-capture".into())
+        .name("finalsight-capture".into())
         .spawn(move || {
             for request in receive {
                 if request.generation != generation.load(Ordering::Relaxed) {

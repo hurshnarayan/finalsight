@@ -16,18 +16,18 @@ test:
 # Build the stripped release binary.
 build:
     cargo build --locked --release --workspace --no-default-features --target-dir target
-    @lens_identity=$(target/release/lens --version) && case "$lens_identity" in \
-        'lens '*-dev*' (stable)') echo "Built dev release candidate: $lens_identity (run 'just verify-stable' after removing '-dev' for stable release)" ;; \
-        *) just verify-stable target/release/lens ;; \
+    @fs_identity=$(target/release/finalsight --version) && case "$fs_identity" in \
+        'finalsight '*-dev*' (stable)') echo "Built dev release candidate: $fs_identity (run 'just verify-stable' after removing '-dev' for stable release)" ;; \
+        *) just verify-stable target/release/finalsight ;; \
     esac
 
 build-experimental:
-    cargo build --locked --release --workspace --no-default-features --features lens/experimental --target-dir target/experimental
+    cargo build --locked --release --workspace --no-default-features --features finalsight/experimental --target-dir target/experimental
 
 # Package an unsigned -dev release archive and SHA256SUMS.txt under dist/.
 package-dev:
     cargo build --locked --release --workspace --no-default-features --target-dir target
-    @ver=$(target/release/lens --version | awk '{print $2}') && \
+    @ver=$(target/release/finalsight --version | awk '{print $2}') && \
         case "$ver" in \
             *-dev*) ;; \
             *) echo "Refusing package-dev on non-dev version $ver" >&2; exit 1 ;; \
@@ -40,11 +40,11 @@ package-dev:
             Linux:aarch64) target="aarch64-unknown-linux-gnu" ;; \
             *) target="$(echo "$os-$arch" | tr '[:upper:]' '[:lower:]')" ;; \
         esac && \
-        pkg="lens-${ver}-${target}" && \
+        pkg="finalsight-${ver}-${target}" && \
         stage="dist/${pkg}" && \
         rm -rf "$stage" "dist/${pkg}.tar.gz" "dist/${pkg}.zip" && \
         mkdir -p "$stage" && \
-        cp target/release/lens "$stage/lens" && \
+        cp target/release/finalsight "$stage/finalsight" && \
         cp README.md shortcuts.md RELEASE_NOTES.md system_prompt.txt .env.example "$stage/" && \
         tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg" && \
         (cd dist && zip -r -q "${pkg}.zip" "$pkg") && \
@@ -54,28 +54,28 @@ package-dev:
 
 # Inspect the compiled channel and version of a locally built executable for stable release.
 [positional-arguments]
-verify-stable artifact="target/release/lens":
-    @lens_identity=$("$1" --version) && case "$lens_identity" in \
-        'lens '*-dev*) echo "Stable verification rejected dev version: $lens_identity" >&2; exit 1 ;; \
-        'lens '*" (stable)") echo "Verified $lens_identity" ;; \
-        *) echo "Stable verification rejected $lens_identity" >&2; exit 1 ;; \
+verify-stable artifact="target/release/finalsight":
+    @fs_identity=$("$1" --version) && case "$fs_identity" in \
+        'finalsight '*-dev*) echo "Stable verification rejected dev version: $fs_identity" >&2; exit 1 ;; \
+        'finalsight '*" (stable)") echo "Verified $fs_identity" ;; \
+        *) echo "Stable verification rejected $fs_identity" >&2; exit 1 ;; \
     esac
 
 smoke: build build-experimental
-    @lens_identity=$(target/release/lens --version) && case "$lens_identity" in \
-        'lens '*-dev*' (stable)') if just verify-stable target/release/lens; then echo 'Stable verification accepted a -dev build' >&2; exit 1; fi ;; \
-        *) just verify-stable target/release/lens ;; \
+    @fs_identity=$(target/release/finalsight --version) && case "$fs_identity" in \
+        'finalsight '*-dev*' (stable)') if just verify-stable target/release/finalsight; then echo 'Stable verification accepted a -dev build' >&2; exit 1; fi ;; \
+        *) just verify-stable target/release/finalsight ;; \
     esac
-    @lens_identity=$(target/experimental/release/lens --version) && case "$lens_identity" in \
-        'lens '*" (experimental)") echo "Verified $lens_identity" ;; \
-        *) echo "Expected experimental build, got $lens_identity" >&2; exit 1 ;; \
+    @fs_identity=$(target/experimental/release/finalsight --version) && case "$fs_identity" in \
+        'finalsight '*" (experimental)") echo "Verified $fs_identity" ;; \
+        *) echo "Expected experimental build, got $fs_identity" >&2; exit 1 ;; \
     esac
-    @if just verify-stable target/experimental/release/lens; then echo 'Stable verification accepted an experimental build' >&2; exit 1; fi
+    @if just verify-stable target/experimental/release/finalsight; then echo 'Stable verification accepted an experimental build' >&2; exit 1; fi
 
 # Opt-in live capture check. Requires Screen Recording access.
 [macos]
 smoke-macos:
-    cargo test --locked -p lens-capture-mac macos::tests::native_capture_returns_an_in_memory_frame -- --ignored --exact
+    cargo test --locked -p finalsight-capture-mac macos::tests::native_capture_returns_an_in_memory_frame -- --ignored --exact
 
 # Exercise live SSE against a local synthetic endpoint.
 smoke-inference:
@@ -84,7 +84,7 @@ smoke-inference:
 # Pass application flags directly after `run`.
 [positional-arguments]
 run *args:
-    cargo run --locked -p lens -- "$@"
+    cargo run --locked -p finalsight -- "$@"
 
 accept:
     @echo 'The acceptance harness lands in M8.'
