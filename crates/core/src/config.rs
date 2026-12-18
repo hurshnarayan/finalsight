@@ -1,6 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Deserializer, Serialize};
@@ -23,6 +23,8 @@ pub struct Config {
     pub hotkeys: Hotkeys,
     pub mock: bool,
     pub log_to_disk: bool,
+    #[serde(skip)]
+    manual_api_key: Option<String>,
 }
 
 impl Config {
@@ -39,7 +41,7 @@ impl Config {
             }
             Err(error) => return Err(config_io_error(path, "read", error)),
         };
-        let config: Self = serde_json::from_slice(&bytes).map_err(|error| {
+        let mut config: Self = serde_json::from_slice(&bytes).map_err(|error| {
             Error::new(format!(
                 "Invalid config in {} at line {}, column {}. Check the settings and keep apiKey empty.",
                 path.display(),
@@ -48,7 +50,64 @@ impl Config {
             ))
         })?;
         config.validate()?;
+        config.reload_manual_api_key(path);
         Ok(config)
+    }
+
+    /// Return the sibling `lens.key` file path used for manually saved API keys.
+    pub fn api_key_path(config_path: &Path) -> PathBuf {
+        config_path.with_file_name("lens.key")
+    }
+
+    /// Reload any manually saved API key from `lens.key` beside `config_path`.
+    pub fn reload_manual_api_key(&mut self, config_path: &Path) {
+        self.manual_api_key = fs::read_to_string(Self::api_key_path(config_path))
+            .ok()
+            .and_then(|raw| normalize_manual_api_key(&raw).ok());
+    }
+
+    /// Save a manually entered API key into `0o600` `lens.key` beside `config_path`.
+    pub fn save_manual_api_key(&mut self, config_path: &Path, raw: &str) -> Result<()> {
+        let key = normalize_manual_api_key(raw)?;
+        let path = Self::api_key_path(config_path);
+        let mut bytes = key.as_bytes().to_vec();
+        bytes.push(b'\n');
+        write_private_bytes(&path, &bytes, true)?;
+        self.manual_api_key = Some(key);
+        Ok(())
+    }
+
+    /// Remove any manually saved `lens.key` beside `config_path`.
+    pub fn clear_manual_api_key(&mut self, config_path: &Path) -> Result<()> {
+        let path = Self::api_key_path(config_path);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(config_io_error(&path, "remove", error)),
+        }
+        self.manual_api_key = None;
+        Ok(())
+    }
+
+    /// Effective API key from `LENS_API_KEY` env override or manually saved `lens.key`.
+    pub fn effective_api_key(&self) -> Option<String> {
+        env_api_key().or_else(|| self.manual_api_key.clone())
+    }
+
+    /// Whether a manual key is stored in `lens.key`.
+    pub fn has_manual_api_key(&self) -> bool {
+        self.manual_api_key.is_some()
+    }
+
+    /// Non-secret status label suitable for the Settings UI.
+    pub fn api_key_status(&self) -> &'static str {
+        if env_api_key().is_some() {
+            "Env (LENS_API_KEY)"
+        } else if self.manual_api_key.is_some() {
+            "Saved (lens.key)"
+        } else {
+            "Not set"
+        }
     }
 
     /// Atomically replace the config with validated settings.
@@ -99,40 +158,58 @@ impl Config {
         let mut bytes = serde_json::to_vec_pretty(self)
             .map_err(|error| Error::new(format!("Could not encode config. {error}")))?;
         bytes.push(b'\n');
-
-        static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
-        let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-        let temp = path.with_file_name(format!(".lens-config-{}-{id}.tmp", std::process::id()));
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&temp)
-            .map_err(|error| config_io_error(path, "write", error))?;
-
-        let result = (|| {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            if replace {
-                fs::rename(&temp, path)?;
-            } else if let Err(error) = fs::hard_link(&temp, path) {
-                if error.kind() == io::ErrorKind::AlreadyExists {
-                    return Ok(false);
-                }
-                return Err(error);
-            }
-            Ok(true)
-        })();
-        if !replace || result.is_err() {
-            let _ = fs::remove_file(temp);
-        }
-        result.map_err(|error| config_io_error(path, "write", error))
+        write_private_bytes(path, &bytes, replace)
     }
+}
+
+fn env_api_key() -> Option<String> {
+    std::env::var("LENS_API_KEY")
+        .ok()
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+}
+
+fn normalize_manual_api_key(raw: &str) -> Result<String> {
+    let key = raw.trim();
+    if key.is_empty() || key.chars().any(|ch| ch.is_control()) {
+        return Err(Error::new("API key must be a single non-empty line"));
+    }
+    Ok(key.to_owned())
+}
+
+fn write_private_bytes(path: &Path, bytes: &[u8], replace: bool) -> Result<bool> {
+    static NEXT_FILE: AtomicU64 = AtomicU64::new(0);
+    let id = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".lens-config-{}-{id}.tmp", std::process::id()));
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&temp)
+        .map_err(|error| config_io_error(path, "write", error))?;
+
+    let result = (|| {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        if replace {
+            fs::rename(&temp, path)?;
+        } else if let Err(error) = fs::hard_link(&temp, path) {
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                return Ok(false);
+            }
+            return Err(error);
+        }
+        Ok(true)
+    })();
+    if !replace || result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result.map_err(|error| config_io_error(path, "write", error))
 }
 
 fn config_io_error(path: &Path, operation: &str, error: io::Error) -> Error {
@@ -162,6 +239,7 @@ impl Default for Config {
             hotkeys: Hotkeys::default(),
             mock: false,
             log_to_disk: false,
+            manual_api_key: None,
         }
     }
 }
@@ -307,5 +385,39 @@ mod tests {
             .apply_env_with(|key| (key == "LENS_MOCK").then(|| "maybe".into()))
             .expect_err("reject invalid LENS_MOCK");
         assert_eq!(err.to_string(), "LENS_MOCK must be true or false");
+    }
+
+    #[test]
+    fn manual_api_key_persists_outside_config_json_and_reloads() {
+        let directory = TestDirectory::new();
+        let path = directory.0.join("config.json");
+        let mut config = Config::load(&path).expect("load config");
+        assert!(!config.has_manual_api_key());
+        assert!(config.save_manual_api_key(&path, "  \n").is_err());
+
+        config
+            .save_manual_api_key(&path, "  sk-manual-test-key  ")
+            .expect("save manual key");
+        assert!(config.has_manual_api_key());
+        assert_eq!(
+            fs::read_to_string(Config::api_key_path(&path)).expect("read key file"),
+            "sk-manual-test-key\n"
+        );
+        // config.json keeps apiKey empty when saving settings.
+        config.save(&path).expect("save config");
+        let json = fs::read_to_string(&path).expect("read config json");
+        assert!(!json.contains("sk-manual-test-key"));
+
+        let mut reloaded = Config::load(&path).expect("reload config");
+        assert!(reloaded.has_manual_api_key());
+        assert_eq!(
+            reloaded.effective_api_key().as_deref(),
+            Some("sk-manual-test-key")
+        );
+        reloaded
+            .clear_manual_api_key(&path)
+            .expect("clear manual key");
+        assert!(!reloaded.has_manual_api_key());
+        assert!(!Config::api_key_path(&path).exists());
     }
 }

@@ -397,6 +397,16 @@ pub fn copy_text(text: &str) -> Result<()> {
     }
 }
 
+pub fn paste_text() -> Result<String> {
+    let pasteboard = NSPasteboard::generalPasteboard();
+    // SAFETY: AppKit exports a process-lifetime string for the plain-text pasteboard type.
+    let kind = unsafe { NSPasteboardTypeString };
+    pasteboard
+        .stringForType(kind)
+        .map(|text| text.to_string())
+        .ok_or_else(|| Error::new("Clipboard has no text API key"))
+}
+
 struct PanelHandles {
     panel: Retained<FocuslessPanel>,
     view: Retained<PanelView>,

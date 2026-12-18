@@ -4,6 +4,9 @@
 
 ### Added
 
+- Added an experimental niri backend with a nonactivating Wayland overlay, in-memory capture, manual send, preview, scrolling, and clipboard copy.
+- Added an experimental Ubuntu GNOME Wayland backend with a keyboard-controlled XWayland overlay and in-memory ScreenCast portal capture.
+- Added manual API key management (`Paste key` / `Clear` in Settings → General on macOS, `set-key` / `clear-key` on Linux) persisted in `0600` `lens.key` while keeping `config.json`'s `apiKey` empty.
 - Scaffolded the Rust workspace, config schema, and mise and just tasks.
 - Documented the plan for macOS first and experimental Wayland second.
 - Added project engineering, testing, benchmarking and release standards.

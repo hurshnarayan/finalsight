@@ -3,3 +3,7 @@ name = "lens-capture-wayland"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+image = { version = "=0.25.6", default-features = false, features = ["pnm", "png"] }
+lens-core = { path = "../core" }

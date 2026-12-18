@@ -1,6 +1,6 @@
 //! Dedub/Hex-style Settings sidebar & cards plus Sizzie frosted Morph Menu overlay.
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Shaping, SwashCache, Weight};
+use cosmic_text::{Buffer, Color, Family, FontSystem, Shaping, SwashCache, Weight};
 use tiny_skia::{
     Color as SkiaColor, GradientStop, LinearGradient, Paint, Point, SpreadMode, Stroke, Transform,
 };
@@ -10,7 +10,7 @@ use crate::hud::{EAR_SIZE, EXPANDED_HEIGHT, EXPANDED_WIDTH};
 use crate::icons::{draw_icon, Icon};
 use crate::theme::{
     draw_buffer_glyphs, draw_hairline, draw_hex_glass_shell, fill_rounded_rect, rect_path,
-    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, Canvas, HEX_GLASS_CHIP,
+    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, ui_attrs, Canvas, HEX_GLASS_CHIP,
     HEX_GLASS_DIVIDER, INK_PRIMARY, INK_SECONDARY,
 };
 use crate::Rect;
@@ -219,6 +219,8 @@ pub enum PanelHit {
     ToggleCursorCue,
     ToggleHoverNotch,
     ToggleLogToDisk,
+    PasteApiKey,
+    ClearApiKey,
 }
 
 /// Snapshot of live settings rendered in the Settings view and Morph Menu.
@@ -226,6 +228,8 @@ pub enum PanelHit {
 pub struct UiSettingsSnapshot {
     pub model: String,
     pub endpoint_host: String,
+    pub api_key_status: String,
+    pub has_manual_api_key: bool,
     pub capture_window_bounds: bool,
     pub max_shots: u8,
     pub mock: bool,
@@ -264,7 +268,7 @@ impl<'a> TextPainter<'a> {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new().family(self.sans).weight(weight);
+        let attrs = ui_attrs(self.font, self.sans, weight);
         self.label
             .set_text(self.font, text, &attrs, Shaping::Advanced);
         draw_buffer_glyphs(frame, self.label, self.font, self.glyphs, color, area);
@@ -286,9 +290,7 @@ impl<'a> TextPainter<'a> {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new()
-            .family(Family::Monospace)
-            .weight(Weight::MEDIUM);
+        let attrs = ui_attrs(self.font, Family::Monospace, Weight::MEDIUM);
         self.label
             .set_text(self.font, text, &attrs, Shaping::Advanced);
         draw_buffer_glyphs(frame, self.label, self.font, self.glyphs, color, area);
@@ -614,7 +616,7 @@ fn draw_general_pane(
         x,
         y,
         width: w,
-        height: 92,
+        height: 138,
     };
     draw_card(frame, card2);
     draw_fact_row(
@@ -649,6 +651,26 @@ fn draw_general_pane(
         Icon::Sliders,
         "Endpoint",
         &cfg.endpoint_host,
+    );
+    draw_hairline(
+        frame,
+        (x + 16) as f32,
+        (y + 91) as f32,
+        (w - 32) as f32,
+        DIVIDER,
+    );
+    draw_api_key_row(
+        frame,
+        tp,
+        Rect {
+            x,
+            y: y + 92,
+            width: w,
+            height: 46,
+        },
+        &cfg.api_key_status,
+        cfg.has_manual_api_key,
+        hover,
     );
 }
 
@@ -1188,6 +1210,13 @@ pub fn hit_test_in(
                         y,
                     ) {
                         return Some(PanelHit::ToggleMock);
+                    }
+                    let api_row = general_api_key_row(px, pw);
+                    if in_rect(paste_key_rect(api_row), x, y) {
+                        return Some(PanelHit::PasteApiKey);
+                    }
+                    if in_rect(clear_key_rect(api_row), x, y) {
+                        return Some(PanelHit::ClearApiKey);
                     }
                 }
                 SettingsPane::Appearance => {
@@ -1926,6 +1955,129 @@ fn draw_fact_row(
             y: row.y + 15,
             width: row.width.saturating_sub(156),
             height: 16,
+        },
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+    );
+}
+
+fn general_api_key_row(px: i32, pw: u32) -> Rect {
+    Rect {
+        x: px,
+        y: 292 + 92,
+        width: pw,
+        height: 46,
+    }
+}
+
+fn paste_key_rect(row: Rect) -> Rect {
+    Rect {
+        x: row.x + row.width as i32 - 96,
+        y: row.y + 11,
+        width: 82,
+        height: 24,
+    }
+}
+
+fn clear_key_rect(row: Rect) -> Rect {
+    Rect {
+        x: row.x + row.width as i32 - 156,
+        y: row.y + 11,
+        width: 54,
+        height: 24,
+    }
+}
+
+fn draw_api_key_row(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    row: Rect,
+    status: &str,
+    has_manual: bool,
+    hover: Option<(f32, f32)>,
+) {
+    draw_icon(
+        frame,
+        Icon::Shield,
+        (row.x + 16) as f32,
+        (row.y + 16) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215],
+    );
+    tp.draw(
+        frame,
+        "API key",
+        12.0,
+        Weight::MEDIUM,
+        Rect {
+            x: row.x + 40,
+            y: row.y + 15,
+            width: 86,
+            height: 16,
+        },
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
+    );
+    let buttons_left = if has_manual {
+        clear_key_rect(row).x
+    } else {
+        paste_key_rect(row).x
+    };
+    let status_w = (buttons_left - (row.x + 140) - 8).max(40) as u32;
+    tp.draw(
+        frame,
+        status,
+        11.5,
+        Weight::MEDIUM,
+        Rect {
+            x: row.x + 140,
+            y: row.y + 15,
+            width: status_w,
+            height: 16,
+        },
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+    );
+
+    if has_manual {
+        let clear = clear_key_rect(row);
+        let clear_bg = if contains(clear, hover) {
+            [255, 255, 255, 28]
+        } else {
+            KEYCAP_BG
+        };
+        fill_rounded_rect(frame, clear, 7.0, clear_bg);
+        stroke_rounded_rect(frame, clear, 7.0, 1.0, CARD_BORDER);
+        tp.draw(
+            frame,
+            "Clear",
+            11.0,
+            Weight::MEDIUM,
+            Rect {
+                x: clear.x + 12,
+                y: clear.y + 5,
+                width: clear.width.saturating_sub(16),
+                height: 15,
+            },
+            Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
+        );
+    }
+
+    let paste = paste_key_rect(row);
+    let paste_bg = if contains(paste, hover) {
+        [167, 139, 250, 62]
+    } else {
+        [167, 139, 250, 38]
+    };
+    fill_rounded_rect(frame, paste, 7.0, paste_bg);
+    stroke_rounded_rect(frame, paste, 7.0, 1.0, [167, 139, 250, 96]);
+    tp.draw(
+        frame,
+        "Paste key",
+        11.0,
+        Weight::SEMIBOLD,
+        Rect {
+            x: paste.x + 14,
+            y: paste.y + 5,
+            width: paste.width.saturating_sub(18),
+            height: 15,
         },
         Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
     );

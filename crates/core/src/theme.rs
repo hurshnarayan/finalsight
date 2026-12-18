@@ -1,6 +1,6 @@
 //! Neutral smoked charcoal-slate glass palette and shared tiny-skia drawing helpers.
 
-use cosmic_text::{Buffer, Color, Family, FontSystem, Metrics, SwashCache};
+use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, SwashCache, Weight};
 use tiny_skia::{
     Color as SkiaColor, FillRule, GradientStop, LinearGradient, Mask, Paint, Path, PathBuilder,
     Pixmap, PixmapPaint, PixmapRef, Point, Rect as SkiaRect, SpreadMode, Stroke, Transform,
@@ -171,17 +171,68 @@ pub const WATER_CORAL: [u8; 3] = [232, 114, 118];
 
 /// Prefer Hex's `Inter` family when installed on the host, falling back cleanly to system sans.
 pub fn resolve_sans_family(font: &FontSystem) -> Family<'static> {
-    let has_inter = font.db().faces().any(|face| {
-        face.families.iter().any(|(name, _)| {
-            let lower = name.to_ascii_lowercase();
-            lower == "inter" || lower == "inter variable" || lower == "inter display"
+    let has_family = |candidates: &[&str]| {
+        font.db().faces().any(|face| {
+            face.families.iter().any(|(name, _)| {
+                let lower = name.to_ascii_lowercase();
+                candidates.iter().any(|candidate| lower == *candidate)
+            })
         })
-    });
-    if has_inter {
+    };
+    if has_family(&["inter", "inter variable", "inter display"]) {
         Family::Name("Inter")
+    } else if cfg!(target_os = "linux") && has_family(&["noto sans"]) {
+        Family::Name("Noto Sans")
+    } else if cfg!(target_os = "linux") && has_family(&["dejavu sans"]) {
+        Family::Name("DejaVu Sans")
     } else {
         Family::SansSerif
     }
+}
+
+/// Resolve a font weight without falling back across unrelated symbol fonts on Linux.
+pub fn resolve_ui_weight(font: &FontSystem, family: Family<'_>, desired: Weight) -> Weight {
+    #[cfg(target_os = "linux")]
+    {
+        if desired == Weight::NORMAL {
+            return desired;
+        }
+        let has_weight = |target: Weight| {
+            let candidates: &[&str] = match family {
+                Family::Name(name) => &[name],
+                Family::SansSerif => &["Noto Sans", "DejaVu Sans"],
+                Family::Monospace => &["Noto Sans Mono", "DejaVu Sans Mono"],
+                _ => &[],
+            };
+            font.db().faces().any(|face| {
+                face.weight == target
+                    && face.families.iter().any(|(fam, _)| {
+                        candidates
+                            .iter()
+                            .any(|candidate| fam.eq_ignore_ascii_case(candidate))
+                    })
+            })
+        };
+        if has_weight(desired) {
+            return desired;
+        }
+        if desired == Weight::SEMIBOLD && has_weight(Weight::BOLD) {
+            return Weight::BOLD;
+        }
+        Weight::NORMAL
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (font, family);
+        desired
+    }
+}
+
+/// Build text attributes with a host-safe UI weight for `family`.
+pub fn ui_attrs(font: &FontSystem, family: Family<'static>, weight: Weight) -> Attrs<'static> {
+    Attrs::new()
+        .family(family)
+        .weight(resolve_ui_weight(font, family, weight))
 }
 
 /// Build a rounded rectangle path positioned at `rect`.

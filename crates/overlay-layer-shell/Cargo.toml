@@ -3,3 +3,8 @@ name = "lens-overlay-layer-shell"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "=3.6.1", default-features = false, features = ["wayland-data-control"] }
+lens-core = { path = "../core" }
+smithay-client-toolkit = { version = "=0.19.2", default-features = false, features = ["calloop"] }

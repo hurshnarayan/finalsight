@@ -2,15 +2,15 @@
 
 use std::sync::{Arc, Weak};
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Shaping, SwashCache, Weight};
+use cosmic_text::{Buffer, Color, Family, FontSystem, Shaping, SwashCache, Weight};
 use image::{imageops::FilterType, ImageFormat};
 use tiny_skia::{IntSize, Pixmap};
 
 use crate::icons::{draw_icon, Icon};
 use crate::theme::{
     draw_buffer_glyphs, draw_vertical_hairline, fill_rounded_rect, resolve_sans_family,
-    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, Canvas, CARD_BORDER, INK_PRIMARY,
-    INK_SECONDARY, WATER_CORAL, WATER_CYAN,
+    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, ui_attrs, Canvas, CARD_BORDER,
+    INK_PRIMARY, INK_SECONDARY, WATER_CORAL, WATER_CYAN,
 };
 use crate::{Error, Rect, Result, RgbaImage, ShotBuffer};
 
@@ -375,7 +375,7 @@ impl PreviewRenderer {
             area.height as f32,
             1.0,
         );
-        let attrs = Attrs::new().family(self.sans).weight(weight);
+        let attrs = ui_attrs(&self.font, self.sans, weight);
         self.label
             .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
         draw_buffer_glyphs(

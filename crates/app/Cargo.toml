@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-experimental = []
+experimental = ["dep:lens-capture-wayland", "dep:lens-overlay-layer-shell", "dep:lens-overlay-x11", "dep:serde_json"]
 
 [dependencies]
 lens-core = { path = "../core" }
@@ -15,3 +15,9 @@ dispatch2 = "0.3"
 objc2 = "0.6"
 lens-capture-mac = { path = "../capture-mac" }
 lens-overlay-mac = { path = "../overlay-mac" }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+lens-capture-wayland = { path = "../capture-wayland", optional = true }
+lens-overlay-layer-shell = { path = "../overlay-layer-shell", optional = true }
+lens-overlay-x11 = { path = "../overlay-x11", optional = true }
+serde_json = { version = "=1.0.157", optional = true }

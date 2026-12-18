@@ -4,10 +4,10 @@
 - `core::inference` owns the Tokio worker, editable prompt, SSE and mock streams, cancellation, 30 s timeout, token counts, latency, and C++ extraction.
 - `core::render` uses cosmic-text and tiny-skia for the scrollable panel, thumbnails, waiting state, status footer, and inline errors.
 - `crates/capture-x11` is a compile-only placeholder.
-- `crates/capture-wayland` uses `grim` via stdout behind `experimental`. Probe the Screenshot portal and report file-based capture as unavailable under the memory-only rule.
+- `crates/capture-wayland` reads one bounded frame from `grim` on niri or from GNOME's ScreenCast portal and GStreamer PipeWire source. Both paths keep frames in memory.
 - `crates/capture-mac` requests Screen Recording permission and uses SCScreenshotManager on macOS 14+. On macOS 13 it takes one frame from SCStream and stops the stream.
-- `crates/overlay-x11` is a compile-only placeholder.
-- `crates/overlay-layer-shell` owns the experimental top-right overlay, GlobalShortcuts portal, and GNOME floating fallback. An empty Wayland input region enables click-through.
+- `crates/overlay-x11` owns the ARGB overlay for GNOME Wayland via XWayland.
+- `crates/overlay-layer-shell` owns the experimental top-right overlay, shared-memory buffers, pointer input, and Wayland clipboard access. An empty Wayland input region enables click-through.
 - `crates/overlay-mac` owns the nonactivating NSPanel, fullscreen Spaces behavior, click-through, and RegisterEventHotKey shortcuts.
 - `crates/app` probes at runtime, reports capabilities at startup and via `--check`, and runs the synchronous hotkey, clipboard, and overlay loop. It owns the experimental `lens capture` socket.
 
@@ -15,15 +15,15 @@
 
 The module plan describes the target architecture. The workspace has JSON settings, an in-memory shot buffer, and a macOS backend for user-triggered capture, hotkeys and a status panel. lens is for users who want a desktop panel that explains an algorithm problem shown on a web page. Capturing, streaming, hiding and copying must preserve the browser's fullscreen state, tab and focus. Actual browser blur behavior is a desktop acceptance gate.
 
-The first target is macOS 13+ on Apple silicon and Intel. Experimental Wayland comes next on Linux x86-64. Verify the macOS 13 capture path and behavior on each hardware and OS combination before advertising support. Wayland capabilities depend on the compositor and portal versions. Low idle CPU, bounded capture memory and prompt input response matter on both targets.
+The first target is macOS 13+ on Apple silicon and Intel. Experimental Wayland starts with niri on Linux. An ARM64 Linux build supports VM testing on Apple silicon. Verify behavior on each hardware and OS combination before advertising support. Wayland capabilities depend on the compositor and portal versions. Low idle CPU, bounded capture memory and prompt input response matter on both targets.
 
 ## Lifecycle and concurrency
 
-Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. After registering shortcuts, it waits for hotkeys or the experimental `lens capture` socket. The 700 ms debounce is the only timer that schedules application work. There is no page detection, polling or automatic capture. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. The debounce or send hotkey submits the ordered buffer. Mock mode delivers ready chunks through the same SSE parser. A static gradient appears while waiting and changes only when an event updates the panel.
+Load settings and probe capabilities once per startup or `--check`. The app runs under ordinary desktop user privileges with native APIs. macOS waits for registered hotkeys. Wayland waits for compositor bindings through the `lens` control socket. One capture event collects one frame, resizes and compresses it, then updates the session. Identical consecutive shots are deduped. Explicit Send submits the ordered buffer. Mock mode delivers ready chunks through the same SSE parser.
 
 The app owns the synchronous UI loop, session and panel state. An inference worker owns a single-thread Tokio runtime and the HTTP stream. Its mailbox retains only the latest request. Replacing or clearing it drops the active HTTP future. An accepted new JPEG or a session edit invalidates the current response. The UI ignores events from an earlier request revision. Release captured frames, registered shortcuts, requests and graphics resources on completion, cancellation or shutdown. Report permission, capture and inference failures inline when possible. Use startup diagnostics when the panel is unavailable.
 
-The buffer retains JPEGs in capture order and replaces the oldest entry at capacity. A new shot or dropping a shot while others remain sets the debounce deadline. A consecutive duplicate leaves the deadline intact. Force-send consumes the deadline and takes a snapshot immediately. Clearing the session or dropping its final shot cancels the deadline. The macOS app rearms one nonrepeating AppKit timer for this deadline. Snapshots share immutable JPEG bytes with the buffer so a network worker can own them without copying the entire session.
+The buffer retains JPEGs in capture order and replaces the oldest entry at capacity. The core represents the optional 700 ms debounce as a deadline. The current macOS and Wayland flows send only on request. Snapshots share immutable JPEG bytes with the buffer so a network worker can own them without copying the entire session.
 
 ## Data and service boundaries
 
@@ -63,13 +63,25 @@ One worker receives capture events, grabs a frame, and encodes the JPEG before p
 
 ## Wayland
 
-This is the second implementation target. The `experimental` feature enables it, and the runtime probes the compositor protocols and portals. `grim` writes the capture to stdout. The Screenshot portal returns a URI. A file-backed screenshot conflicts with in-memory capture, so the probe reports that capability as degraded.
+The `experimental` app reads the focused output from niri IPC at startup and binds the overlay and `grim` to that output. The app probes layer-shell, output capture, and clipboard data control once. A worker reads one frame from `grim` stdout through a bounded process deadline and encodes it in memory. The niri session controls shortcuts using a private Unix socket. The synchronous loop waits for Wayland, socket, and worker events. Explicit Send submits the buffered images.
 
 - The layer-shell `overlay` layer places the panel above normal surfaces. Top and right anchors position it in the corner. An exclusive zone of zero keeps the underlying layout intact. Keyboard interactivity `none` leaves keyboard focus with the browser.
 - The panel assigns an empty input region for click-through. A null region accepts pointer input across the surface.
-- GNOME has no layer-shell. Its floating-window fallback depends on what the compositor allows above fullscreen while preserving focus. The runtime check reports that limitation.
-- The compositor captures the displayed output, including the visible panel. Layer-shell controls placement and input, with no client-side exclusion from a full-output recording. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
+- GNOME Wayland uses an XWayland override-redirect surface with an empty input shape. It shares the solver, inference, and control socket with niri. GNOME custom keyboard shortcuts drive the passive panel.
+- GNOME grants capture through a ScreenCast portal dialog before the panel maps. The capture worker requests a fresh authorized PipeWire connection and reads one PNG per capture. It closes the portal session when the worker exits. GIO owns D-Bus transport and GStreamer owns the PipeWire frame conversion. The app takes screenshots only on explicit capture commands.
+- Layer-shell controls placement and input. The compositor decides which surfaces appear in full-output capture. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
+
+For capture exclusion, test a layer-shell surface with namespace `lens` on a niri build containing commit `689c1e9`. The rule below omits that surface from niri's screen capture render while keeping it visible on the display. Released niri 26.04 supports blacking out the surface. Hyprland 0.57.2 also draws a black rectangle for a layer marked `no_screen_share` in monitor capture. [niri layer rules](https://niri-wm.github.io/niri/Configuration%3A-Layer-Rules.html#block-out-from) · [niri implementation](https://github.com/niri-wm/niri/commit/689c1e914a5af782a476e433b79c15554bf5a312) · [Hyprland 0.57.2 capture code](https://github.com/hyprwm/Hyprland/blob/v0.57.2/src/managers/screenshare/ScreenshareFrame.cpp#L262)
+
+```kdl
+layer-rule {
+    match namespace="^lens$"
+    block-out-from "screen-capture" kind="hide"
+}
+```
+
+Verify OBS PipeWire display capture and a compositor screenshot while the panel stays visible over a focused fullscreen browser. A successful capture shows the browser content underneath with no overlay or black rectangle. Record exact compositor, portal, OBS and screenshot tool versions. Linux desktop acceptance is pending.
 
 ## X11
 
-The workspace keeps the crate names reserved. This implementation track has no X11 capture, overlay, or hotkey FFI.
+The XWayland overlay is scoped to GNOME Wayland. Native X11 capture and global hotkeys remain placeholders.

@@ -4,6 +4,8 @@ use lens_core::{Config, Error, Inference};
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(all(target_os = "linux", feature = "experimental"))]
+mod wayland;
 
 fn main() -> ExitCode {
     let arg = std::env::args_os().nth(1);
@@ -17,9 +19,14 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
+    #[cfg(all(target_os = "linux", feature = "experimental"))]
+    if let Some(command) = arg.as_deref().filter(|arg| *arg != "--check") {
+        return report(wayland::send_command(command));
+    }
+
     if cfg!(target_os = "macos") {
         println!("backend: macOS");
-    } else {
+    } else if !cfg!(all(target_os = "linux", feature = "experimental")) {
         println!("no backend");
     }
     let config = std::env::current_exe()
@@ -29,8 +36,13 @@ fn main() -> ExitCode {
             config.apply_env()?;
             Ok(config)
         });
-    match config.and_then(|config| run(config, arg.as_deref().is_some_and(|arg| arg == "--check")))
-    {
+    report(
+        config.and_then(|config| run(config, arg.as_deref().is_some_and(|arg| arg == "--check"))),
+    )
+}
+
+fn report(result: lens_core::Result<()>) -> ExitCode {
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("lens: {error}");
@@ -52,7 +64,14 @@ fn run(config: Config, check: bool) -> lens_core::Result<()> {
     {
         macos::run(config, check)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(all(target_os = "linux", feature = "experimental"))]
+    {
+        wayland::run(config, check)
+    }
+    #[cfg(not(any(
+        target_os = "macos",
+        all(target_os = "linux", feature = "experimental")
+    )))]
     {
         if check && !cfg!(feature = "experimental") && std::env::var_os("WAYLAND_DISPLAY").is_some()
         {

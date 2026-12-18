@@ -40,6 +40,7 @@ enum Provider {
         endpoint: Url,
         model: String,
         prompt_path: PathBuf,
+        api_key: Option<String>,
     },
 }
 
@@ -47,7 +48,10 @@ impl Inference {
     /// Validate the configured inference path without contacting the endpoint.
     pub fn check(config: &Config) -> Result<()> {
         if !config.mock {
-            api_key(&endpoint(&config.api_base_url)?)?;
+            api_key(
+                &endpoint(&config.api_base_url)?,
+                config.effective_api_key().as_deref(),
+            )?;
         }
         Ok(())
     }
@@ -67,6 +71,7 @@ impl Inference {
                 endpoint: endpoint(&config.api_base_url)?,
                 model: config.model.clone(),
                 prompt_path,
+                api_key: config.effective_api_key(),
             }
         };
         let runtime = tokio::runtime::Builder::new_current_thread()
@@ -131,12 +136,14 @@ async fn stream(provider: &Provider, request: &Request) {
             endpoint,
             model,
             prompt_path,
+            api_key,
         } => {
             live_stream(
                 client,
                 endpoint,
                 model,
                 prompt_path,
+                api_key.as_deref(),
                 &request.shots,
                 &mut output,
             )
@@ -161,10 +168,11 @@ async fn live_stream(
     endpoint: &Url,
     model: &str,
     prompt_path: &Path,
+    stored_key: Option<&str>,
     shots: &[Arc<[u8]>],
     output: &mut Output<'_>,
 ) -> Result<()> {
-    let key = api_key(endpoint)?;
+    let key = api_key(endpoint, stored_key)?;
     let prompt = match std::fs::read_to_string(prompt_path) {
         Ok(prompt) if prompt.trim().is_empty() => {
             return Err(Error::new("system_prompt.txt is empty"))
@@ -264,13 +272,15 @@ fn loopback(url: &Url) -> bool {
     })
 }
 
-fn api_key(endpoint: &Url) -> Result<Option<String>> {
+fn api_key(endpoint: &Url, stored_key: Option<&str>) -> Result<Option<String>> {
     let key = std::env::var("LENS_API_KEY")
         .ok()
-        .filter(|key| !key.trim().is_empty());
+        .map(|key| key.trim().to_owned())
+        .filter(|key| !key.is_empty())
+        .or_else(|| stored_key.map(str::to_owned));
     if key.is_none() && !loopback(endpoint) {
         return Err(Error::new(
-            "Set LENS_API_KEY for live inference or enable mock mode",
+            "Set LENS_API_KEY or paste a key in Settings, or enable mock mode",
         ));
     }
     Ok(key)

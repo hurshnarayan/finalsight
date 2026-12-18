@@ -140,6 +140,8 @@ impl Session {
         UiSettingsSnapshot {
             model: self.model.clone(),
             endpoint_host: host,
+            api_key_status: self.config.api_key_status().into(),
+            has_manual_api_key: self.config.has_manual_api_key(),
             capture_window_bounds: self.config.capture_window_bounds,
             max_shots: self.config.max_shots,
             mock: self.config.mock,
@@ -369,6 +371,56 @@ impl Session {
             PanelHit::ToggleLogToDisk => {
                 self.config.log_to_disk = !self.config.log_to_disk;
                 self.persist_config();
+            }
+            PanelHit::PasteApiKey => {
+                let result = lens_overlay_mac::paste_text()
+                    .and_then(|key| self.config.save_manual_api_key(&self.config_path, &key));
+                match result {
+                    Ok(()) => {
+                        self.inference = Inference::new(&self.config, self.prompt_path.clone());
+                        self.notch_queue.push(
+                            "API key saved",
+                            None,
+                            HudActivity::Done,
+                            PillMode::Attention,
+                            TOAST_TTL,
+                        );
+                    }
+                    Err(error) => {
+                        self.notch_queue.push(
+                            "Invalid API key",
+                            Some(error.to_string()),
+                            HudActivity::Error,
+                            PillMode::Attention,
+                            ATTENTION_TTL,
+                        );
+                    }
+                }
+            }
+            PanelHit::ClearApiKey => {
+                if self.config.has_manual_api_key() {
+                    match self.config.clear_manual_api_key(&self.config_path) {
+                        Ok(()) => {
+                            self.inference = Inference::new(&self.config, self.prompt_path.clone());
+                            self.notch_queue.push(
+                                "API key cleared",
+                                None,
+                                HudActivity::Done,
+                                PillMode::Attention,
+                                TOAST_TTL,
+                            );
+                        }
+                        Err(error) => {
+                            self.notch_queue.push(
+                                "Could not clear key",
+                                Some(error.to_string()),
+                                HudActivity::Error,
+                                PillMode::Attention,
+                                ATTENTION_TTL,
+                            );
+                        }
+                    }
+                }
             }
             PanelHit::ShotsDec | PanelHit::ShotsInc => {
                 let next = if hit == PanelHit::ShotsInc {

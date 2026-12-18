@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use cosmic_text::{Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
+use cosmic_text::{Buffer, Color, Family, FontSystem, Metrics, Shaping, SwashCache, Weight};
 use tiny_skia::{
     Color as SkiaColor, GradientStop, LinearGradient, Paint, Path, PathBuilder, Point,
     RadialGradient, SpreadMode, Stroke, Transform,
@@ -12,8 +12,8 @@ use tiny_skia::{
 use crate::icons::{draw_icon, Icon};
 use crate::theme::{
     draw_buffer_glyphs, fill_rounded_rect, normalize_scale, resolve_sans_family,
-    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, Canvas, GLASS_TINT, INK_PRIMARY,
-    WATER_CORAL, WATER_CYAN, WATER_MINT, WATER_VIOLET,
+    set_scaled_metrics, set_scaled_size, stroke_rounded_rect, ui_attrs, Canvas, GLASS_TINT,
+    INK_PRIMARY, WATER_CORAL, WATER_CYAN, WATER_MINT, WATER_VIOLET,
 };
 use crate::{Error, Rect, Result, RgbaImage};
 
@@ -625,7 +625,7 @@ impl NotchRenderer {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new().family(self.sans).weight(weight);
+        let attrs = ui_attrs(&self.font, self.sans, weight);
         self.label
             .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
         draw_buffer_glyphs(
@@ -809,7 +809,7 @@ impl CursorCueRenderer {
                     16.0,
                     self.scale,
                 );
-                let attrs = Attrs::new().family(self.sans).weight(Weight::MEDIUM);
+                let attrs = ui_attrs(&self.font, self.sans, Weight::MEDIUM);
                 self.label
                     .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
                 draw_buffer_glyphs(

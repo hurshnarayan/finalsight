@@ -27,8 +27,9 @@ use crate::swirl::draw_static_dot_grid;
 use crate::theme::{
     draw_buffer_glyphs, draw_hairline, draw_hex_glass_shell, draw_vertical_hairline,
     fill_rounded_rect, normalize_scale, resolve_sans_family, set_scaled_metrics, set_scaled_size,
-    stroke_rounded_rect, Canvas, CARD_BORDER, GLASS_TINT, HEX_GLASS_CHIP, HEX_GLASS_DIVIDER,
-    INK_CODE, INK_PRIMARY, INK_SECONDARY, KEYCAP_SURFACE, THUMB_BG, WATER_CYAN, WATER_MINT,
+    stroke_rounded_rect, ui_attrs, Canvas, CARD_BORDER, GLASS_TINT, HEX_GLASS_CHIP,
+    HEX_GLASS_DIVIDER, INK_CODE, INK_PRIMARY, INK_SECONDARY, KEYCAP_SURFACE, THUMB_BG, WATER_CYAN,
+    WATER_MINT,
 };
 use crate::{Error, Rect, Result, RgbaImage, ShotBuffer};
 
@@ -282,7 +283,13 @@ impl PanelRenderer {
         spec: &PanelRenderFrame<'_>,
         morph_size: Option<(f32, f32)>,
     ) -> Result<RgbaImage> {
-        self.render_morph_canvas(spec, morph_size)?
+        self.render_morph_canvas(spec, morph_size, true)?
+            .into_image("Invalid overlay frame")
+    }
+
+    /// Render the solver card without the settings and menu buttons.
+    pub fn render_solver_frame(&mut self, spec: &PanelRenderFrame<'_>) -> Result<RgbaImage> {
+        self.render_morph_canvas(spec, None, false)?
             .into_image("Invalid overlay frame")
     }
 
@@ -292,7 +299,7 @@ impl PanelRenderer {
         spec: &PanelRenderFrame<'_>,
         morph_size: Option<(f32, f32)>,
     ) -> Result<RgbaImage> {
-        self.render_morph_canvas(spec, morph_size)?
+        self.render_morph_canvas(spec, morph_size, true)?
             .into_premultiplied_image("Invalid overlay frame")
     }
 
@@ -725,7 +732,7 @@ impl PanelRenderer {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new().family(self.sans).weight(weight);
+        let attrs = ui_attrs(&self.font, self.sans, weight);
         self.label
             .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
         draw_buffer_glyphs(
@@ -1173,6 +1180,7 @@ impl PanelRenderer {
         &mut self,
         spec: &PanelRenderFrame<'_>,
         morph_size: Option<(f32, f32)>,
+        settings_controls: bool,
     ) -> Result<Canvas> {
         if self.glyphs.image_cache.len() > 4096 {
             self.glyphs.image_cache.clear();
@@ -1359,7 +1367,7 @@ impl PanelRenderer {
                 }
                 self.draw_thumbnails_row(&mut frame, pbox, spec.shots, spec.hover);
 
-                self.draw_footer(&mut frame, pbox, spec.footer, spec.activity, spec.hover);
+                self.draw_footer(&mut frame, pbox, spec.footer, spec.hover, settings_controls);
 
                 if spec.menu_open || spec.menu_reveal > 0.02 {
                     let mut tp = TextPainter {
@@ -1873,19 +1881,24 @@ impl PanelRenderer {
         frame: &mut Canvas,
         pbox: PanelBox,
         footer: &FooterStatus,
-        _activity: HudActivity,
         hover: Option<(f32, f32)>,
+        settings_controls: bool,
     ) {
-        let mid_x = pbox.bx + pbox.w / 2;
-        draw_vertical_hairline(
-            frame,
-            (mid_x + 29) as f32,
-            (pbox.footer_y + 4) as f32,
-            16.0,
-            [255, 255, 255, 26],
-        );
+        if settings_controls {
+            let mid_x = pbox.bx + pbox.w / 2;
+            draw_vertical_hairline(
+                frame,
+                (mid_x + 29) as f32,
+                (pbox.footer_y + 4) as f32,
+                16.0,
+                [255, 255, 255, 26],
+            );
+        }
 
         for (hit, rect) in solver_bottom_buttons_in(pbox) {
+            if !settings_controls && matches!(hit, PanelHit::ToggleMenu | PanelHit::OpenSettings) {
+                continue;
+            }
             let hovered = hover_in(rect, hover);
             match hit {
                 PanelHit::Hide => {
@@ -1996,7 +2009,7 @@ impl PanelRenderer {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new().family(self.sans).weight(Weight::SEMIBOLD);
+        let attrs = ui_attrs(&self.font, self.sans, Weight::SEMIBOLD);
         self.label
             .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
         self.label.shape_until_scroll(&mut self.font, false);
@@ -2038,7 +2051,7 @@ impl PanelRenderer {
             area.height as f32,
             self.scale,
         );
-        let attrs = Attrs::new().family(self.sans).weight(weight);
+        let attrs = ui_attrs(&self.font, self.sans, weight);
         self.label
             .set_text(&mut self.font, text, &attrs, Shaping::Advanced);
         draw_buffer_glyphs(
@@ -2609,26 +2622,18 @@ fn shape_markdown_into(
     let scroll = buffer.scroll();
     line_kinds.clear();
 
-    let body_attr = Attrs::new()
-        .family(sans)
-        .weight(Weight::NORMAL)
-        .color(Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]));
-    let heading_attr = Attrs::new()
-        .family(sans)
-        .weight(Weight::SEMIBOLD)
-        .color(Color::rgb(255, 255, 255));
-    let bold_attr = Attrs::new()
-        .family(sans)
-        .weight(Weight::SEMIBOLD)
-        .color(Color::rgb(255, 255, 255));
-    let muted_attr = Attrs::new()
-        .family(sans)
-        .weight(Weight::MEDIUM)
-        .color(Color::rgb(
-            INK_SECONDARY[0],
-            INK_SECONDARY[1],
-            INK_SECONDARY[2],
-        ));
+    let body_attr = ui_attrs(font, sans, Weight::NORMAL).color(Color::rgb(
+        INK_PRIMARY[0],
+        INK_PRIMARY[1],
+        INK_PRIMARY[2],
+    ));
+    let heading_attr = ui_attrs(font, sans, Weight::SEMIBOLD).color(Color::rgb(255, 255, 255));
+    let bold_attr = ui_attrs(font, sans, Weight::SEMIBOLD).color(Color::rgb(255, 255, 255));
+    let muted_attr = ui_attrs(font, sans, Weight::MEDIUM).color(Color::rgb(
+        INK_SECONDARY[0],
+        INK_SECONDARY[1],
+        INK_SECONDARY[2],
+    ));
     let line_num_attr = Attrs::new()
         .family(Family::Monospace)
         .color(Color::rgb(96, 106, 118));
@@ -2852,6 +2857,8 @@ mod tests {
         UiSettingsSnapshot {
             model: "Mock".into(),
             endpoint_host: "localhost".into(),
+            api_key_status: "Not set".into(),
+            has_manual_api_key: false,
             capture_window_bounds: true,
             max_shots: 10,
             mock: true,
@@ -3371,6 +3378,14 @@ mod tests {
         assert_eq!(
             crate::settings_window_hit_test(SettingsPane::General, 40.0, 102.0),
             Some(PanelHit::SettingsTab(SettingsPane::Appearance))
+        );
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 740.0, 396.0),
+            Some(PanelHit::PasteApiKey)
+        );
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 660.0, 396.0),
+            Some(PanelHit::ClearApiKey)
         );
     }
 }
