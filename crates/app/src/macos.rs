@@ -40,6 +40,33 @@ struct CursorRenderKey {
     label: Option<String>,
 }
 
+struct CursorRenderCache {
+    last_render: Option<CursorRenderKey>,
+    last_h: f64,
+}
+
+impl CursorRenderCache {
+    fn new() -> Self {
+        Self {
+            last_render: None,
+            last_h: 26.0,
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.last_render = None;
+    }
+
+    fn try_reuse_with(&self, key: &CursorRenderKey, reposition: impl FnOnce(f64) -> bool) -> bool {
+        self.last_render.as_ref() == Some(key) && reposition(self.last_h)
+    }
+
+    fn record_shown(&mut self, key: CursorRenderKey, height: f64) {
+        self.last_h = height;
+        self.last_render = Some(key);
+    }
+}
+
 struct Session {
     overlay: MacOverlay,
     cursor_window: FloatingHudWindow,
@@ -101,8 +128,7 @@ struct Session {
     cursor_primed: bool,
     cursor_error_until: Option<Instant>,
     cursor_scale_cache: (f64, Instant),
-    cursor_last_render: Option<CursorRenderKey>,
-    cursor_last_h: f64,
+    cursor_cache: CursorRenderCache,
     phase: f32,
     last_tick: Instant,
     last_shimmer: Instant,
@@ -206,6 +232,7 @@ impl Session {
         self.generation.fetch_add(1, Ordering::Relaxed);
         self.shots.clear();
         self.close_preview();
+        self.settings_window.hide();
         self.invalidate_answer();
         self.expanded = false;
         self.menu_open = false;
@@ -497,6 +524,16 @@ impl Session {
         }
     }
 
+    fn hide_cursor_cue(&mut self) {
+        self.cursor_alpha.jump(0.0);
+        self.cursor_emerge.jump(0.0);
+        self.cursor_error_expand.jump(0.0);
+        self.cursor_error_tint.jump(0.0);
+        self.cursor_primed = false;
+        self.cursor_cache.invalidate();
+        self.cursor_window.hide();
+    }
+
     fn open_settings_window(&mut self) {
         self.close_preview();
         self.menu_open = false;
@@ -512,7 +549,7 @@ impl Session {
         if let Err(error) = self.overlay.hide() {
             eprintln!("lens: {error}");
         }
-        self.cursor_window.hide();
+        self.hide_cursor_cue();
         self.visible = true;
         self.draw_settings_window();
     }
@@ -524,6 +561,7 @@ impl Session {
         self.view_mode = ViewMode::Solver;
         self.panel_dirty = true;
         self.visible = true;
+        self.last_tick = Instant::now();
         self.reveal(session);
     }
 
@@ -775,17 +813,11 @@ impl Session {
         self.ticker.stop();
         self.tray_h.jump(0.0);
         self.menu_reveal.jump(0.0);
-        self.cursor_alpha.jump(0.0);
-        self.cursor_emerge.jump(0.0);
-        self.cursor_error_expand.jump(0.0);
-        self.cursor_error_tint.jump(0.0);
-        self.cursor_primed = false;
         self.cursor_error_until = None;
-        self.cursor_last_render = None;
         if let Err(error) = self.overlay.hide() {
             eprintln!("lens: {error}");
         }
-        self.cursor_window.hide();
+        self.hide_cursor_cue();
     }
 
     fn reveal(&mut self, session: &Desktop) {
@@ -800,7 +832,7 @@ impl Session {
             self.panel_dirty = true;
             self.last_tick = now;
             self.cursor_primed = false;
-            self.cursor_last_render = None;
+            self.cursor_cache.invalidate();
             self.cursor_scale_cache = (cursor_scale_factor(), now);
         }
         self.step_frame(session, now);
@@ -1139,10 +1171,10 @@ impl Session {
             };
             let cx = f64::from(self.cursor_x.x);
             let cy = f64::from(self.cursor_y.x);
-            if self.cursor_last_render.as_ref() == Some(&key) {
-                self.cursor_window
-                    .move_at_top_left(cx, cy, self.cursor_last_h);
-            } else {
+            let reused_visible = self
+                .cursor_cache
+                .try_reuse_with(&key, |h| self.cursor_window.move_at_top_left(cx, cy, h));
+            if !reused_visible {
                 let style = CursorCueStyle {
                     activity: self.activity,
                     phase: self.phase,
@@ -1159,10 +1191,7 @@ impl Session {
                         .cursor_window
                         .show_at_top_left_premultiplied(cx, cy, &cue_img, scale)
                     {
-                        Ok(height) => {
-                            self.cursor_last_h = height;
-                            self.cursor_last_render = Some(key);
-                        }
+                        Ok(height) => self.cursor_cache.record_shown(key, height),
                         Err(error) => {
                             eprintln!("lens: Could not display the cursor cue. {error}");
                         }
@@ -1170,7 +1199,7 @@ impl Session {
                 }
             }
         } else {
-            self.cursor_last_render = None;
+            self.cursor_cache.invalidate();
             self.cursor_window.hide();
         }
     }
@@ -1275,8 +1304,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             cursor_primed: false,
             cursor_error_until: None,
             cursor_scale_cache: (cursor_scale_factor(), Instant::now()),
-            cursor_last_render: None,
-            cursor_last_h: 26.0,
+            cursor_cache: CursorRenderCache::new(),
             phase: 0.0,
             last_tick: Instant::now(),
             last_shimmer: Instant::now(),
@@ -1853,11 +1881,12 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                 })
                 .map_err(|error| error.to_string())
         });
+    state.settings_window.hide();
+    state.expanded = true;
+    state.view_mode = ViewMode::Solver;
+    state.menu_open = false;
     match started {
         Ok(()) => {
-            state.expanded = true;
-            state.view_mode = ViewMode::Solver;
-            state.menu_open = false;
             state.notch_queue.clear_transient();
             let noun = if shot_count == 1 { "shot" } else { "shots" };
             state.notch_queue.set_base(
@@ -1870,9 +1899,6 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
             state.reveal(session);
         }
         Err(message) => {
-            state.expanded = true;
-            state.view_mode = ViewMode::Solver;
-            state.menu_open = false;
             state.notch_queue.replace(
                 "Inference error",
                 None,
@@ -1883,5 +1909,37 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
             state.set_status(message, HudActivity::Error);
             state.reveal(session);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_key() -> CursorRenderKey {
+        CursorRenderKey {
+            is_processing: false,
+            wave_q: 0,
+            emerge_q: 48,
+            expand_q: 0,
+            tint_q: 0,
+            alpha_q: 32,
+            scale_bits: 2.0_f32.to_bits(),
+            label: None,
+        }
+    }
+
+    #[test]
+    fn cursor_cache_forces_reshow_after_invalidation_or_hidden_window() {
+        let key = sample_key();
+        let mut cache = CursorRenderCache::new();
+        assert!(!cache.try_reuse_with(&key, |_| true));
+
+        cache.record_shown(key.clone(), 28.0);
+        assert!(cache.try_reuse_with(&key, |h| (h - 28.0).abs() < f64::EPSILON));
+        assert!(!cache.try_reuse_with(&key, |_| false));
+
+        cache.invalidate();
+        assert!(!cache.try_reuse_with(&key, |_| true));
     }
 }

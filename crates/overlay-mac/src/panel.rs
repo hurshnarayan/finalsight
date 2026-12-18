@@ -385,15 +385,25 @@ impl FloatingHudWindow {
     }
 
     /// Reposition previously uploaded cursor cue without re-uploading pixels when image is unchanged.
-    pub fn move_at_top_left(&mut self, top_left_x: f64, top_left_y: f64, logical_height: f64) {
+    /// Returns `false` if the panel is hidden or unframed and needs a full upload and show.
+    pub fn move_at_top_left(
+        &mut self,
+        top_left_x: f64,
+        top_left_y: f64,
+        logical_height: f64,
+    ) -> bool {
+        let Some(prev) = self.last_frame else {
+            return false;
+        };
+        if !self.panel.isVisible() || self.panel.alphaValue() < 0.99 {
+            return false;
+        }
         let origin = NSPoint::new(top_left_x, top_left_y - logical_height);
-        if let Some(prev) = self.last_frame {
-            if (prev.origin.x - origin.x).abs() < 0.05 && (prev.origin.y - origin.y).abs() < 0.05 {
-                return;
-            }
+        if (prev.origin.x - origin.x).abs() >= 0.05 || (prev.origin.y - origin.y).abs() >= 0.05 {
             self.panel.setFrameOrigin(origin);
             self.last_frame = Some(NSRect::new(origin, prev.size));
         }
+        true
     }
 
     pub fn hide(&mut self) {
