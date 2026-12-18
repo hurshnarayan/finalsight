@@ -723,7 +723,7 @@ dependencies = [
 
 [[package]]
 name = "lens"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "dispatch2",
  "lens-capture-mac",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "lens-capture-mac"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "block2",
  "dispatch2",
@@ -754,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "lens-capture-wayland"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "image",
  "lens-core",
@@ -762,11 +762,11 @@ dependencies = [
 
 [[package]]
 name = "lens-capture-x11"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 
 [[package]]
 name = "lens-core"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "base64",
  "cosmic-text",
@@ -780,7 +780,7 @@ dependencies = [
 
 [[package]]
 name = "lens-overlay-layer-shell"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "arboard",
  "lens-core",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "lens-overlay-mac"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "block2",
  "lens-core",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "lens-overlay-x11"
-version = "0.1.0-dev"
+version = "0.1.0-dev.1"
 dependencies = [
  "arboard",
  "lens-core",
