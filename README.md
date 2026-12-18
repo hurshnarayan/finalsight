@@ -79,7 +79,7 @@ LENS_MOCK=1 ~/.local/bin/lens
 ~/.local/bin/lens set-key
 ```
 
-Choose the browser window or display in the GNOME share dialog **before entering fullscreen**. Sharing a browser window keeps the overlay out of the app's own screenshots of that window. GNOME shows its sharing indicator. The panel starts hidden and passes all mouse input through. Use keyboard shortcuts to capture, send, copy, scroll and hide it.
+Choose the browser window or display in the GNOME share dialog **before entering fullscreen**. Sharing a browser window keeps the overlay out of the app's own screenshots of that window. GNOME shows its sharing indicator. The floating bar starts hidden. Capture or toggle visibility to show it. Use its controls to solve or cancel, preview shots, scroll, copy, and open Settings. Use `lens click-through` to pass all pointer input back to the underlying app.
 
 In **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**, bind these commands. Replace `/home/YOU` with your home directory.
 
@@ -88,10 +88,14 @@ In **Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts
 | Ctrl+Shift+Space | `/home/YOU/.local/bin/lens capture` |
 | Ctrl+Shift+Enter | `/home/YOU/.local/bin/lens send` |
 | Ctrl+Shift+A | `/home/YOU/.local/bin/lens copy` |
+| Ctrl+Shift+P | `/home/YOU/.local/bin/lens preview` |
+| Ctrl+Shift+C | `/home/YOU/.local/bin/lens click-through` |
 | Alt+Shift+X | `/home/YOU/.local/bin/lens hide` |
 | Ctrl+Alt+K | `/home/YOU/.local/bin/lens scroll-up` |
 | Ctrl+Alt+J | `/home/YOU/.local/bin/lens scroll-down` |
 | Ctrl+Shift+Q | `/home/YOU/.local/bin/lens quit` |
+
+You can also bind `lens cancel`, `lens preview-prev`, `lens preview-next`, and `lens preview-delete` as custom shortcuts.
 
 The GNOME preview may appear in recordings and display screenshots. Verify fullscreen focus and stacking on your desktop before relying on them. To build from the Linux source snapshot, install `libglib2.0-dev` and run `mise exec -- just build-experimental`.
 

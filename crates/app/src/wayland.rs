@@ -1,4 +1,5 @@
 mod control;
+mod floating;
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
@@ -19,9 +20,9 @@ use lens_overlay_layer_shell::{
     calloop::{channel, generic::Generic, EventLoop, Interest, Mode, PostAction},
     PointerInput, WaylandOverlay, WaylandSource,
 };
-use lens_overlay_x11::XwaylandOverlay;
+use lens_overlay_x11::{PointerInput as XPointerInput, XwaylandOverlay};
 
-use self::control::ControlSocket;
+use self::{control::ControlSocket, floating::FloatingUi};
 
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 480;
@@ -30,7 +31,10 @@ const HEIGHT: u32 = 480;
 enum Action {
     Capture,
     Send,
+    Cancel,
     Copy,
+    Preview,
+    PreviewControl(PreviewHit),
     ToggleVisibility,
     ToggleClickThrough,
     DropLast,
@@ -45,7 +49,12 @@ impl Action {
         Some(match command {
             b"capture" => Self::Capture,
             b"send" => Self::Send,
+            b"cancel" => Self::Cancel,
             b"copy" => Self::Copy,
+            b"preview" => Self::Preview,
+            b"preview-prev" => Self::PreviewControl(PreviewHit::Prev),
+            b"preview-next" => Self::PreviewControl(PreviewHit::Next),
+            b"preview-delete" => Self::PreviewControl(PreviewHit::Delete),
             b"hide" => Self::ToggleVisibility,
             b"click-through" => Self::ToggleClickThrough,
             b"drop-last" => Self::DropLast,
@@ -76,7 +85,7 @@ pub fn send_command(command: &OsStr) -> Result<()> {
     Action::parse(command)
         .filter(|action| !matches!(action, Action::ReloadKey))
         .ok_or_else(|| {
-            Error::new("Use --check, capture, send, copy, hide, click-through, drop-last, reset, scroll-up, scroll-down, set-key, clear-key or quit")
+            Error::new("Use --check, capture, send, cancel, copy, preview, preview-prev, preview-next, preview-delete, hide, click-through, drop-last, reset, scroll-up, scroll-down, set-key, clear-key or quit")
         })?;
     ControlSocket::send(command)
 }
@@ -177,7 +186,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
     if is_gnome_wayland() {
         let overlay = XwaylandOverlay::connect()?;
         println!("backend: GNOME Wayland (experimental)");
-        println!("overlay: keyboard-controlled XWayland panel with empty pointer input region");
+        println!("overlay: nonactivating XWayland floating bar with optional click-through");
         println!("capture: GNOME ScreenCast portal + one PipeWire frame per capture");
         if check {
             return PortalCapture::probe().map(|_| ());
@@ -239,6 +248,14 @@ fn run_desktop(
     let mut loop_ =
         EventLoop::<Session>::try_new().map_err(|err| wayland_error("Open event loop", err))?;
     let handle = loop_.handle();
+    if let DesktopOverlay::Gnome(overlay) = &overlay {
+        handle
+            .insert_source(
+                Generic::new(overlay.event_fd()?, Interest::READ, Mode::Level),
+                |_, _, _| Ok(PostAction::Continue),
+            )
+            .map_err(|err| wayland_error("Register XWayland pointer events", err))?;
+    }
     if let Some(source) = source {
         handle
             .insert_source(source, |_, queue, state| {
@@ -327,9 +344,6 @@ fn run_desktop(
 
 fn drive(loop_: &mut EventLoop<Session>, session: &mut Session) -> Result<()> {
     while !session.quit {
-        loop_
-            .dispatch(None, session)
-            .map_err(|err| wayland_error("Wait for Wayland events", err))?;
         while let Some(event) = session.events.pop_front() {
             session.handle(event)?;
             if session.quit {
@@ -346,7 +360,15 @@ fn drive(loop_: &mut EventLoop<Session>, session: &mut Session) -> Result<()> {
                 }
                 overlay.take_input()
             }
-            DesktopOverlay::Gnome(_) => Vec::new(),
+            DesktopOverlay::Gnome(overlay) => overlay
+                .take_input()?
+                .into_iter()
+                .map(|input| match input {
+                    XPointerInput::Click(x, y) => PointerInput::Click(x, y),
+                    XPointerInput::Hover(position) => PointerInput::Hover(position),
+                    XPointerInput::Scroll(delta) => PointerInput::Scroll(delta),
+                })
+                .collect(),
         };
         for input in inputs {
             match input {
@@ -358,18 +380,37 @@ fn drive(loop_: &mut EventLoop<Session>, session: &mut Session) -> Result<()> {
                 break;
             }
         }
-        if session.visible && !session.quit && std::mem::take(&mut session.dirty) {
-            session.draw()?;
+        if session.quit {
+            break;
+        }
+        let now = Instant::now();
+        let animation_due = session.wake_after(now).is_some_and(|wait| wait.is_zero());
+        if let Some(ui) = &mut session.floating {
+            session.dirty |= ui.tick(now);
+        }
+        let redraw = session.visible && (std::mem::take(&mut session.dirty) || animation_due);
+        if redraw {
+            session.draw(now)?;
         }
         if let DesktopOverlay::Niri(overlay) = &mut session.overlay {
             overlay.present()?;
         }
+        // An X11 reply can buffer pointer events while uploading. Drain them on the next pass.
+        let wait = if redraw && session.floating.is_some() {
+            Some(Duration::ZERO)
+        } else {
+            session.wake_after(Instant::now())
+        };
+        loop_
+            .dispatch(wait, session)
+            .map_err(|err| wayland_error("Wait for Wayland events", err))?;
     }
     Ok(())
 }
 
 struct Session {
     overlay: DesktopOverlay,
+    floating: Option<FloatingUi>,
     renderer: PanelRenderer,
     preview: PreviewRenderer,
     preview_index: Option<usize>,
@@ -409,7 +450,10 @@ impl Session {
         renderer.set_viewport(WIDTH, HEIGHT, true);
         let shots = ShotBuffer::new(config.max_shots)?;
         let inference = Inference::new(&config, prompt_path.clone());
-        let keyboard_only = matches!(overlay, DesktopOverlay::Gnome(_));
+        let floating = match &overlay {
+            DesktopOverlay::Gnome(overlay) => Some(FloatingUi::new(overlay.screen_size()?)),
+            DesktopOverlay::Niri(_) => None,
+        };
         let settings = UiSettingsSnapshot {
             model: if config.mock {
                 "Mock".into()
@@ -425,18 +469,20 @@ impl Session {
             font_size: config.font_size,
             opacity: config.opacity,
             log_to_disk: false,
-            cursor_cue_enabled: false,
+            cursor_cue_enabled: floating.is_some(),
             hover_notch_enabled: false,
-            capture_capability: if keyboard_only {
+            capture_capability: if floating.is_some() {
                 "GNOME ScreenCast"
             } else {
                 "grim"
             }
             .into(),
+            gnome_portal: floating.is_some(),
             hotkeys: config.hotkeys.clone(),
         };
         Ok(Self {
             overlay,
+            floating,
             renderer,
             preview: PreviewRenderer::new()?,
             preview_index: None,
@@ -458,13 +504,98 @@ impl Session {
             activity: HudActivity::Idle,
             finished: None,
             visible: false,
-            click_through: keyboard_only,
+            click_through: false,
             dirty: false,
             quit: false,
         })
     }
 
-    fn draw(&mut self) -> Result<()> {
+    fn wake_after(&self, now: Instant) -> Option<Duration> {
+        self.floating
+            .as_ref()
+            .filter(|_| self.visible)
+            .and_then(|ui| ui.wake_after(now, self.activity, self.preview_index.is_some()))
+    }
+
+    fn preview_size(&self) -> (u32, u32) {
+        self.floating
+            .as_ref()
+            .map_or((WIDTH, HEIGHT), |ui| ui.screen)
+    }
+
+    fn has_answer(&self) -> bool {
+        !self.answer.is_empty() || self.activity == HudActivity::Error
+    }
+
+    fn draw(&mut self, now: Instant) -> Result<()> {
+        let has_answer = self.has_answer();
+        let activity = if self.capture_pending {
+            HudActivity::Capturing
+        } else {
+            self.activity
+        };
+        if let (DesktopOverlay::Gnome(overlay), Some(ui)) = (&mut self.overlay, &mut self.floating)
+        {
+            if let Some(pane) = ui.pane {
+                let saved = ui
+                    .toast
+                    .as_ref()
+                    .is_some_and(|(_, activity, _)| *activity == HudActivity::Done);
+                let frame = self.renderer.render_settings_window_premultiplied(
+                    pane,
+                    &self.settings,
+                    self.hover,
+                    saved,
+                )?;
+                return ui.draw_centered(overlay, &frame, self.click_through);
+            }
+            if let Some(index) = self.preview_index {
+                let (width, height) = ui.screen;
+                let frame = self.preview.render_premultiplied(
+                    width,
+                    height,
+                    &self.shots,
+                    index,
+                    self.hover,
+                )?;
+                return ui.draw_centered(overlay, &frame, self.click_through);
+            }
+            let footer = FooterStatus {
+                shot_count: self.shots.shots().len(),
+                max_shots: self.shots.capacity(),
+                model: self.settings.model.clone(),
+                finished: self.finished,
+                click_through: self.click_through,
+                has_code: last_code_block(&self.answer).is_some_and(|code| !code.trim().is_empty()),
+            };
+            return ui.draw(
+                overlay,
+                &mut self.renderer,
+                PanelRenderFrame {
+                    text: if self.answer.is_empty() {
+                        &self.notice
+                    } else {
+                        &self.answer
+                    },
+                    shots: &self.shots,
+                    footer: &footer,
+                    activity,
+                    phase: 0.0,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &self.settings,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: self.hover,
+                    saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
+                },
+                has_answer,
+                now,
+            );
+        }
         let frame = if let Some(index) = self.preview_index {
             self.preview
                 .render(WIDTH, HEIGHT, &self.shots, index, self.hover)?
@@ -486,11 +617,7 @@ impl Session {
                 text,
                 shots: &self.shots,
                 footer: &footer,
-                activity: if self.capture_pending {
-                    HudActivity::Capturing
-                } else {
-                    self.activity
-                },
+                activity,
                 phase: 0.0,
                 reveal: 1.0,
                 view_mode: ViewMode::Solver,
@@ -500,6 +627,8 @@ impl Session {
                 menu_reveal: 0.0,
                 hover: self.hover,
                 saved_flash: false,
+                copied_flash: false,
+                toast_activity: None,
             })?
         };
         self.overlay.renderer_overlay().show(&frame)
@@ -517,10 +646,12 @@ impl Session {
                                 self.invalidate_answer();
                                 self.notice =
                                     "Screenshot ready. Select Send to generate an answer.".into();
+                                self.toast("Screenshot ready", HudActivity::Idle);
                             }
                             AppendShot::Duplicate => {
                                 if self.answer.is_empty() && !self.activity.is_processing() {
                                     self.notice = "Screenshot already captured.".into();
+                                    self.toast("Already captured", HudActivity::Idle);
                                 }
                             }
                         },
@@ -549,11 +680,19 @@ impl Session {
     fn action(&mut self, action: Action) -> Result<()> {
         match action {
             Action::Capture => {
+                if self.floating.is_some() && self.activity.is_inferring() {
+                    self.toast("Cancel inference first", HudActivity::Error);
+                    self.dirty = true;
+                    return Ok(());
+                }
                 self.visible = true;
-                self.preview_index = None;
+                self.open_solver();
                 if !self.capture_pending {
                     match self.send_capture.try_send(self.capture_revision) {
-                        Ok(()) => self.capture_pending = true,
+                        Ok(()) => {
+                            self.capture_pending = true;
+                            self.toast("Capturing", HudActivity::Capturing);
+                        }
                         Err(_) => {
                             self.set_error(Error::new("The Wayland capture worker is unavailable"))
                         }
@@ -561,8 +700,11 @@ impl Session {
                 }
             }
             Action::Send => {
+                if self.floating.is_some() && self.activity.is_inferring() {
+                    return Ok(());
+                }
                 self.visible = true;
-                self.preview_index = None;
+                self.open_solver();
                 if self.capture_pending {
                     self.notice = "Wait for capture to finish, then send.".into();
                 } else if let Some(shots) = self.shots.force_send() {
@@ -589,13 +731,22 @@ impl Session {
                     self.set_error(Error::new("Capture a screenshot before sending"));
                 }
             }
+            Action::Cancel => {
+                if self.activity.is_inferring() {
+                    self.invalidate_answer();
+                    self.notice = "Inference cancelled.".into();
+                    self.toast("Inference cancelled", HudActivity::Idle);
+                }
+            }
             Action::Copy => {
                 if let Some(code) =
                     last_code_block(&self.answer).filter(|code| !code.trim().is_empty())
                 {
                     match self.overlay.copy_text(code.to_owned()) {
                         Ok(()) => {
-                            if !self.activity.is_processing() {
+                            if let Some(ui) = &mut self.floating {
+                                ui.copied_until = Some(Instant::now() + Duration::from_secs(2));
+                            } else if !self.activity.is_processing() {
                                 self.notice.clear();
                                 self.activity = HudActivity::Copied;
                             }
@@ -606,22 +757,38 @@ impl Session {
                     self.notice = "No complete code block to copy.".into();
                 }
             }
+            Action::Preview => {
+                if self.preview_index.is_some() {
+                    self.open_solver();
+                } else if self.shots.shots().len() > 0 {
+                    self.open_solver();
+                    self.visible = true;
+                    self.preview_index = Some(self.shots.shots().len() - 1);
+                }
+            }
+            Action::PreviewControl(hit) => return self.preview_action(hit),
             Action::ToggleVisibility => {
                 self.visible = !self.visible;
                 if !self.visible {
                     self.hover = None;
+                    if let Some(ui) = &mut self.floating {
+                        ui.hide()?;
+                    }
                     self.overlay.renderer_overlay().hide()?;
+                } else if let (DesktopOverlay::Gnome(overlay), Some(ui)) =
+                    (&self.overlay, &mut self.floating)
+                {
+                    ui.screen = overlay.screen_size()?;
                 }
             }
             Action::ToggleClickThrough => {
-                if matches!(self.overlay, DesktopOverlay::Gnome(_)) {
-                    return Ok(());
-                }
                 self.click_through = !self.click_through;
                 self.hover = None;
-                self.overlay
-                    .renderer_overlay()
-                    .set_click_through(self.click_through)?;
+                if self.floating.is_none() {
+                    self.overlay
+                        .renderer_overlay()
+                        .set_click_through(self.click_through)?;
+                }
             }
             Action::DropLast => {
                 if self.shots.drop_last(Instant::now()) {
@@ -633,19 +800,17 @@ impl Session {
                 self.capture_revision = self.capture_revision.wrapping_add(1);
                 self.after_edit();
             }
-            Action::Scroll(delta) if self.preview_index.is_none() && self.visible => {
+            Action::Scroll(delta)
+                if self.preview_index.is_none()
+                    && self.visible
+                    && self.floating.as_ref().map_or(true, |ui| ui.pane.is_none()) =>
+            {
                 self.dirty |= self.renderer.scroll(delta);
                 return Ok(());
             }
             Action::Scroll(_) => return Ok(()),
             Action::ReloadKey => {
-                self.config.reload_manual_api_key(&self.config_path);
-                self.inference = Inference::new(&self.config, self.prompt_path.clone());
-                self.settings.api_key_status = self.config.api_key_status().into();
-                self.settings.has_manual_api_key = self.config.has_manual_api_key();
-                if !self.activity.is_processing() && self.answer.is_empty() {
-                    self.notice = format!("API key: {}.", self.settings.api_key_status);
-                }
+                self.reload_key();
             }
             Action::Quit => {
                 self.overlay.renderer_overlay().hide()?;
@@ -657,45 +822,39 @@ impl Session {
     }
 
     fn hover(&mut self, position: Option<(f32, f32)>) {
-        if self.click_through {
+        if self.click_through || !self.visible {
             return;
         }
         let count = self.shots.shots().len();
         self.dirty |= if self.preview_index.is_some() {
+            let (width, height) = self.preview_size();
             let hit = |position: Option<(f32, f32)>| {
-                position.and_then(|(x, y)| preview_hit_test(WIDTH, HEIGHT, count, x, y))
+                position.and_then(|(x, y)| preview_hit_test(width, height, count, x, y))
             };
             hit(position) != hit(self.hover)
         } else {
             let hit =
-                |position: Option<(f32, f32)>| position.and_then(|(x, y)| solver_hit(x, y, count));
+                |position: Option<(f32, f32)>| position.and_then(|(x, y)| self.hit(x, y, count));
             hit(position) != hit(self.hover)
         };
         self.hover = position;
     }
 
     fn click(&mut self, x: f32, y: f32) -> Result<()> {
-        if self.click_through {
+        if self.click_through || !self.visible {
             return Ok(());
         }
         let count = self.shots.shots().len();
-        if let Some(index) = self.preview_index {
-            match preview_hit_test(WIDTH, HEIGHT, count, x, y) {
-                Some(PreviewHit::Prev) => self.preview_index = Some((index + count - 1) % count),
-                Some(PreviewHit::Next) => self.preview_index = Some((index + 1) % count),
-                Some(PreviewHit::Select(index)) => self.preview_index = Some(index),
-                Some(PreviewHit::Delete) => {
-                    if self.shots.remove_at(index, Instant::now()) {
-                        self.after_edit();
-                    }
-                }
-                Some(PreviewHit::SendAll) => return self.action(Action::Send),
-                Some(PreviewHit::Close) | None => self.preview_index = None,
-                Some(PreviewHit::ImageArea) => return Ok(()),
-            }
+        if self.preview_index.is_some() {
+            let (width, height) = self.preview_size();
+            return self.preview_action(
+                preview_hit_test(width, height, count, x, y).unwrap_or(PreviewHit::Close),
+            );
         } else {
-            match solver_hit(x, y, count) {
+            match self.hit(x, y, count) {
+                Some(PanelHit::CaptureShot) => return self.action(Action::Capture),
                 Some(PanelHit::SendNow) => return self.action(Action::Send),
+                Some(PanelHit::CancelInference) => return self.action(Action::Cancel),
                 Some(PanelHit::Copy) => return self.action(Action::Copy),
                 Some(PanelHit::Collapse | PanelHit::Hide) => {
                     return self.action(Action::ToggleVisibility)
@@ -710,8 +869,34 @@ impl Session {
                         self.after_edit();
                     }
                 }
+                Some(hit) if self.floating.is_some() => self.floating_control(hit)?,
                 _ => return Ok(()),
             }
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    fn preview_action(&mut self, hit: PreviewHit) -> Result<()> {
+        let Some(index) = self.preview_index else {
+            return Ok(());
+        };
+        let count = self.shots.shots().len();
+        match hit {
+            PreviewHit::Prev => self.preview_index = Some((index + count - 1) % count),
+            PreviewHit::Next => self.preview_index = Some((index + 1) % count),
+            PreviewHit::Select(index) => self.preview_index = Some(index),
+            PreviewHit::Delete => {
+                if self.shots.remove_at(index, Instant::now()) {
+                    self.after_edit();
+                    if self.floating.is_some() && count > 1 {
+                        self.preview_index = Some(index.min(count - 2));
+                    }
+                }
+            }
+            PreviewHit::SendAll => return self.action(Action::Send),
+            PreviewHit::Close => self.open_solver(),
+            PreviewHit::ImageArea => return Ok(()),
         }
         self.dirty = true;
         Ok(())
@@ -736,14 +921,173 @@ impl Session {
         self.answer.clear();
         self.finished = None;
         self.activity = HudActivity::Idle;
+        if let Some(ui) = &mut self.floating {
+            ui.copied_until = None;
+            ui.toast = None;
+        }
         self.renderer.retain_thumbnails(&self.shots);
         self.renderer.reset_scroll();
     }
 
     fn set_error(&mut self, error: Error) {
+        if let Some(ui) = &mut self.floating {
+            let message = error.to_string();
+            let title = if message.contains("timed out") {
+                "Timed out"
+            } else if self.capture_pending
+                || message.contains("capture")
+                || message.contains("PipeWire")
+            {
+                "Capture failed"
+            } else {
+                "Error"
+            };
+            ui.toast = Some((
+                title.into(),
+                HudActivity::Error,
+                Instant::now() + Duration::from_secs(4),
+            ));
+            self.answer.clear();
+            ui.copied_until = None;
+        }
         self.notice = error.to_string();
         self.activity = HudActivity::Error;
         self.renderer.reset_scroll();
+    }
+
+    fn open_solver(&mut self) {
+        self.preview_index = None;
+        self.hover = None;
+        if let Some(ui) = &mut self.floating {
+            ui.pane = None;
+            ui.menu_open = false;
+        }
+    }
+
+    fn hit(&self, x: f32, y: f32, count: usize) -> Option<PanelHit> {
+        match &self.floating {
+            Some(ui) => ui.hit(x, y, count, self.activity, self.has_answer()),
+            None => solver_hit(x, y, count),
+        }
+    }
+
+    fn toast(&mut self, title: &str, activity: HudActivity) {
+        if let Some(ui) = &mut self.floating {
+            ui.toast = Some((
+                title.into(),
+                activity,
+                Instant::now() + Duration::from_millis(1400),
+            ));
+        }
+    }
+
+    fn floating_control(&mut self, hit: PanelHit) -> Result<()> {
+        let Some(ui) = &mut self.floating else {
+            return Ok(());
+        };
+        match hit {
+            PanelHit::OpenSettings | PanelHit::MenuOpenSettings => {
+                ui.menu_open = false;
+                ui.pane = Some(SettingsPane::General);
+                self.hover = None;
+            }
+            PanelHit::CloseSettings => self.open_solver(),
+            PanelHit::SettingsTab(pane) => ui.pane = Some(pane),
+            PanelHit::ToggleMenu => ui.menu_open = !ui.menu_open,
+            PanelHit::DismissMenu => ui.menu_open = false,
+            PanelHit::ToggleCursorCue | PanelHit::MenuCursorCue => {
+                ui.cursor_enabled = !ui.cursor_enabled;
+                self.settings.cursor_cue_enabled = ui.cursor_enabled;
+            }
+            PanelHit::PasteApiKey | PanelHit::ClearApiKey => {
+                let result = if hit == PanelHit::PasteApiKey {
+                    lens_overlay_x11::paste_text()
+                        .and_then(|key| self.config.save_manual_api_key(&self.config_path, &key))
+                } else {
+                    self.config.clear_manual_api_key(&self.config_path)
+                };
+                match result {
+                    Ok(()) => {
+                        self.reload_key();
+                        self.toast("Settings saved", HudActivity::Done);
+                    }
+                    Err(error) => {
+                        self.open_solver();
+                        self.set_error(error);
+                    }
+                }
+            }
+            PanelHit::ToggleMock
+            | PanelHit::MenuMock
+            | PanelHit::ShotsDec
+            | PanelHit::ShotsInc
+            | PanelHit::OpacityDec
+            | PanelHit::OpacityInc
+            | PanelHit::FontDec
+            | PanelHit::FontInc => match self.update_settings(hit) {
+                Ok(()) => self.toast("Settings saved", HudActivity::Done),
+                Err(error) => {
+                    self.open_solver();
+                    self.set_error(error);
+                }
+            },
+            PanelHit::MenuQuit => return self.action(Action::Quit),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn reload_key(&mut self) {
+        if self.activity.is_inferring() {
+            self.invalidate_answer();
+        }
+        self.config.reload_manual_api_key(&self.config_path);
+        self.inference = Inference::new(&self.config, self.prompt_path.clone());
+        self.settings.api_key_status = self.config.api_key_status().into();
+        self.settings.has_manual_api_key = self.config.has_manual_api_key();
+        if self.answer.is_empty() {
+            self.notice = format!("API key: {}.", self.settings.api_key_status);
+        }
+    }
+
+    fn update_settings(&mut self, hit: PanelHit) -> Result<()> {
+        let mut stored = Config::load(&self.config_path)?;
+        match hit {
+            PanelHit::ToggleMock | PanelHit::MenuMock => stored.mock = !stored.mock,
+            PanelHit::ShotsDec => stored.max_shots = stored.max_shots.saturating_sub(1).max(1),
+            PanelHit::ShotsInc => stored.max_shots = (stored.max_shots + 1).min(10),
+            PanelHit::FontDec => stored.font_size = (stored.font_size - 1.0).clamp(10.0, 24.0),
+            PanelHit::FontInc => stored.font_size = (stored.font_size + 1.0).clamp(10.0, 24.0),
+            PanelHit::OpacityDec => stored.opacity = (stored.opacity - 0.04).clamp(0.56, 0.96),
+            PanelHit::OpacityInc => stored.opacity = (stored.opacity + 0.04).clamp(0.56, 0.96),
+            _ => return Ok(()),
+        }
+        stored.save(&self.config_path)?;
+        stored.apply_env()?;
+        if self.shots.capacity() != usize::from(stored.max_shots) {
+            self.shots.set_capacity(stored.max_shots)?;
+            self.after_edit();
+        }
+        self.renderer.set_font_size(stored.font_size);
+        self.renderer.set_opacity(stored.opacity);
+        self.settings.max_shots = stored.max_shots;
+        self.settings.font_size = stored.font_size;
+        self.settings.opacity = stored.opacity;
+        self.settings.mock = stored.mock;
+        self.settings.model = if stored.mock {
+            "Mock".into()
+        } else {
+            stored.model.clone()
+        };
+        let inference_changed = self.config.mock != stored.mock
+            || self.config.model != stored.model
+            || self.config.api_base_url != stored.api_base_url
+            || self.config.effective_api_key() != stored.effective_api_key();
+        self.config = stored;
+        if inference_changed {
+            self.reload_key();
+        }
+        Ok(())
     }
 }
 

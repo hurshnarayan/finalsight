@@ -22,6 +22,8 @@
 
 ### Changed
 
+- Ported the current floating bar, animated answer tray, screenshot preview, and Settings to experimental GNOME Wayland. Added pointer controls, click-through, and inference cancellation.
+
 - Pinned the development tools and made build and test tasks use the Cargo lockfile.
 - Documented separate Git approvals, human authorship and commit checkpoint reviews.
 - Documented recording limits and source-specific acceptance checks for macOS and Wayland.

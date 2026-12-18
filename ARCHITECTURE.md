@@ -67,7 +67,8 @@ The `experimental` app reads the focused output from niri IPC at startup and bin
 
 - The layer-shell `overlay` layer places the panel above normal surfaces. Top and right anchors position it in the corner. An exclusive zone of zero keeps the underlying layout intact. Keyboard interactivity `none` leaves keyboard focus with the browser.
 - The panel assigns an empty input region for click-through. A null region accepts pointer input across the surface.
-- GNOME Wayland uses an XWayland override-redirect surface with an empty input shape. It shares the solver, inference, and control socket with niri. GNOME custom keyboard shortcuts drive the passive panel.
+- GNOME Wayland uses a nonactivating XWayland override-redirect surface. It uses the shared floating bar, growing response tray, screenshot preview, and settings renderers. Pointer input is limited to the visible panels, with an empty input shape in click-through mode. GNOME custom keyboard shortcuts use the control socket. The optional, click-through cursor cue uses XWayland pointer coordinates during inference and error feedback.
+- The GNOME UI schedules animation frames only while processing, a spring is settling, or the cursor cue is visible. One-shot feedback wakes on expiry. Hidden and settled views wait for input and worker events.
 - GNOME grants capture through a ScreenCast portal dialog before the panel maps. The capture worker requests a fresh authorized PipeWire connection and reads one PNG per capture. It closes the portal session when the worker exits. GIO owns D-Bus transport and GStreamer owns the PipeWire frame conversion. The app takes screenshots only on explicit capture commands.
 - Layer-shell controls placement and input. The compositor decides which surfaces appear in full-output capture. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
 

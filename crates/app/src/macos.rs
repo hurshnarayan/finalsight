@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
-    encode_shot, floating_bar_shows_solve, floating_hit_test, last_code_block, preview_hit_test,
-    settings_window_hit_test, AppendShot, Config, CursorCueRenderer, Error, FloatingLayout,
-    FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay, PanelHit,
-    PanelRenderFrame, PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane,
-    ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP,
-    FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
+    encode_shot, floating_bar_shows_solve, floating_hit_test_state, last_code_block,
+    preview_hit_test, settings_window_hit_test, AppendShot, Config, CursorCueRenderer, Error,
+    FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay,
+    PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result,
+    SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
     copy_text, cursor_location, cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action,
@@ -100,7 +100,7 @@ impl Session {
     fn show_solve(&self) -> bool {
         floating_bar_shows_solve(
             self.shots.shots().len(),
-            self.activity.is_processing(),
+            self.activity.is_inferring(),
             self.has_answer(),
             self.activity == HudActivity::Error,
         )
@@ -141,6 +141,7 @@ impl Session {
             model: self.model.clone(),
             endpoint_host: host,
             api_key_status: self.config.api_key_status().into(),
+            gnome_portal: false,
             has_manual_api_key: self.config.has_manual_api_key(),
             capture_window_bounds: self.config.capture_window_bounds,
             max_shots: self.config.max_shots,
@@ -296,6 +297,12 @@ impl Session {
                 return;
             }
             PanelHit::NewSession => self.new_session(),
+            PanelHit::CancelInference => {
+                if self.activity.is_inferring() {
+                    self.invalidate_answer();
+                    self.set_status("Inference cancelled.", HudActivity::Idle);
+                }
+            }
             PanelHit::SendNow => {
                 if let Some(shots) = self.shots.force_send() {
                     submit(session, self, shots);
@@ -841,7 +848,7 @@ impl Session {
             let measured = self.renderer.measure_floating_layout(
                 body_text,
                 shot_count,
-                self.activity.is_processing(),
+                self.activity.is_inferring(),
                 has_answer,
                 self.activity == HudActivity::Error,
                 queue_pending,
@@ -1005,6 +1012,8 @@ impl Session {
                         menu_reveal: self.menu_reveal.x,
                         hover: self.hover,
                         saved_flash,
+                        copied_flash: false,
+                        toast_activity: None,
                     },
                     layout,
                     has_answer,
@@ -1182,7 +1191,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             };
             let show_solve = state.show_solve();
             let hit = pos.and_then(|(x, y)| {
-                floating_hit_test(
+                floating_hit_test_state(
                     layout.canvas_w,
                     layout.bar_y,
                     layout.tray,
@@ -1193,6 +1202,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     y,
                     state.shots.shots().len(),
                     show_solve,
+                    state.activity.is_inferring(),
                 )
             });
             if hit != state.hover_hit || (hit.is_none() && state.hover.is_some()) {
@@ -1216,7 +1226,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
         let Some(layout) = state.last_layout else {
             return;
         };
-        let hit = floating_hit_test(
+        let hit = floating_hit_test_state(
             layout.canvas_w,
             layout.bar_y,
             layout.tray,
@@ -1227,6 +1237,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             y,
             state.shots.shots().len(),
             state.show_solve(),
+            state.activity.is_inferring(),
         );
         if let Some(hit) = hit {
             state.apply_hit(&session, hit);

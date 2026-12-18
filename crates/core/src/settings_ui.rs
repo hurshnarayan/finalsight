@@ -194,6 +194,7 @@ pub enum PanelHit {
     // Bottom bar (Solver)
     NewSession,
     SendNow,
+    CancelInference,
     OpenSettings,
     PreviewShot(usize),
     DeleteShot(usize),
@@ -239,6 +240,7 @@ pub struct UiSettingsSnapshot {
     pub cursor_cue_enabled: bool,
     pub hover_notch_enabled: bool,
     pub capture_capability: String,
+    pub gnome_portal: bool,
     pub hotkeys: Hotkeys,
 }
 
@@ -424,7 +426,7 @@ pub fn draw_settings_view_in(
     );
     tp.draw(
         frame,
-        "Version 0.1.0",
+        concat!("Version ", env!("CARGO_PKG_VERSION")),
         10.5,
         Weight::MEDIUM,
         Rect {
@@ -523,7 +525,7 @@ pub fn draw_settings_view_in(
     match pane {
         SettingsPane::General => draw_general_pane(frame, tp, cfg, pad_x, content_w, hover),
         SettingsPane::Appearance => draw_appearance_pane(frame, tp, cfg, pad_x, content_w, hover),
-        SettingsPane::Shortcuts => draw_shortcuts_pane(frame, tp, &cfg.hotkeys, pad_x, content_w),
+        SettingsPane::Shortcuts => draw_shortcuts_pane(frame, tp, cfg, pad_x, content_w),
         SettingsPane::Privacy => draw_privacy_pane(frame, tp, cfg, pad_x, content_w, hover),
     }
 }
@@ -547,21 +549,33 @@ fn draw_general_pane(
     };
     draw_card(frame, card1);
 
-    draw_toggle_row(
-        frame,
-        tp,
-        Rect {
-            x,
-            y,
-            width: w,
-            height: 48,
-        },
-        Icon::Maximize,
-        "Capture focused window",
-        "Clip screenshot to active window bounds",
-        cfg.capture_window_bounds,
-        hover,
-    );
+    let source_row = Rect {
+        x,
+        y,
+        width: w,
+        height: 48,
+    };
+    if cfg.gnome_portal {
+        draw_fact_row(
+            frame,
+            tp,
+            source_row,
+            Icon::Maximize,
+            "Capture source",
+            "Selected at launch",
+        );
+    } else {
+        draw_toggle_row(
+            frame,
+            tp,
+            source_row,
+            Icon::Maximize,
+            "Capture focused window",
+            "Clip screenshot to active window bounds",
+            cfg.capture_window_bounds,
+            hover,
+        );
+    }
     draw_hairline(
         frame,
         (x + 16) as f32,
@@ -756,6 +770,9 @@ fn draw_appearance_pane(
         cfg.cursor_cue_enabled,
         hover,
     );
+    if cfg.gnome_portal {
+        return;
+    }
     draw_hairline(
         frame,
         (x + 16) as f32,
@@ -781,9 +798,21 @@ fn draw_appearance_pane(
     );
 }
 
-fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkeys, x: i32, w: u32) {
+fn draw_shortcuts_pane(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    cfg: &UiSettingsSnapshot,
+    x: i32,
+    w: u32,
+) {
+    let hk = &cfg.hotkeys;
     let y = 84;
-    draw_section_label(frame, tp, "Global hotkeys (config.json)", x, y);
+    let header = if cfg.gnome_portal {
+        "Commands for GNOME Custom Shortcuts"
+    } else {
+        "Global hotkeys (config.json)"
+    };
+    draw_section_label(frame, tp, header, x, y);
     let list_y = y + 20;
     let vim_hint = format!(
         "{} / {} / {} / {}",
@@ -792,18 +821,33 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
         hk.vim_up.rsplit('+').next().unwrap_or("K"),
         hk.vim_right.rsplit('+').next().unwrap_or("L"),
     );
-    let items: [(&str, &str); 10] = [
-        ("Capture shot", &hk.capture),
-        ("Send manually", &hk.send),
-        ("Preview shots", &hk.preview),
-        ("Drop last shot", &hk.drop_last),
-        ("Vim UI & preview", &vim_hint),
-        ("Stealth hide / show", &hk.hide),
-        ("Toggle pass / scroll", &hk.toggle_click_through),
-        ("Copy code", &hk.copy),
-        ("New session", &hk.new_session),
-        ("Quit lens", &hk.quit),
-    ];
+    let items: [(&str, &str); 10] = if cfg.gnome_portal {
+        [
+            ("Capture shot", "lens capture"),
+            ("Send manually", "lens send"),
+            ("Cancel inference", "lens cancel"),
+            ("Preview shots", "lens preview"),
+            ("Scroll response", "lens scroll-up / scroll-down"),
+            ("Hide / show", "lens hide"),
+            ("Toggle click-through", "lens click-through"),
+            ("Copy code", "lens copy"),
+            ("New session", "lens reset"),
+            ("Quit", "lens quit"),
+        ]
+    } else {
+        [
+            ("Capture shot", &hk.capture),
+            ("Send manually", &hk.send),
+            ("Preview shots", &hk.preview),
+            ("Drop last shot", &hk.drop_last),
+            ("Vim UI & preview", &vim_hint),
+            ("Stealth hide / show", &hk.hide),
+            ("Toggle pass / scroll", &hk.toggle_click_through),
+            ("Copy code", &hk.copy),
+            ("New session", &hk.new_session),
+            ("Quit lens", &hk.quit),
+        ]
+    };
     let row_h = 34;
     draw_card(
         frame,
@@ -840,7 +884,7 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
             },
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
-        let key_w = (keys.chars().count() as u32 * 7 + 18).clamp(64, 186);
+        let key_w = (keys.chars().count() as u32 * 7 + 18).clamp(64, 220);
         let cap = Rect {
             x: x + w as i32 - 16 - key_w as i32,
             y: ry + 6,
@@ -914,8 +958,15 @@ fn draw_privacy_pane(
         },
         Icon::Shield,
         "Focus & sharing",
-        "Nonactivating · sharingType = none",
+        if cfg.gnome_portal {
+            "Nonactivating · GNOME may record panel"
+        } else {
+            "Nonactivating · sharingType = none"
+        },
     );
+    if cfg.gnome_portal {
+        return;
+    }
     draw_hairline(
         frame,
         (x + 16) as f32,
@@ -1022,8 +1073,14 @@ pub fn draw_morph_menu_in(
             false,
         ),
         (
-            "Window bounds",
-            Some(if cfg.capture_window_bounds {
+            if cfg.gnome_portal {
+                "Capture source"
+            } else {
+                "Window bounds"
+            },
+            Some(if cfg.gnome_portal {
+                "Portal"
+            } else if cfg.capture_window_bounds {
                 "Win"
             } else {
                 "Full"
@@ -1032,7 +1089,16 @@ pub fn draw_morph_menu_in(
             false,
         ),
         ("Cursor cue", None, cfg.cursor_cue_enabled, false),
-        ("Hover notch", None, cfg.hover_notch_enabled, false),
+        (
+            if cfg.gnome_portal {
+                "Overlay"
+            } else {
+                "Hover notch"
+            },
+            cfg.gnome_portal.then_some("Float"),
+            cfg.hover_notch_enabled,
+            false,
+        ),
         ("Settings…", None, false, false),
         ("Quit lens", Some("⌃⇧Q"), false, true),
     ];
@@ -1048,7 +1114,7 @@ pub fn draw_morph_menu_in(
                 [255, 255, 255, (18.0 * reveal) as u8],
             );
         }
-        if contains(r, hover) {
+        if contains(r, hover) && !(cfg.gnome_portal && matches!(idx, 1 | 3)) {
             fill_rounded_rect(frame, r, 8.0, [255, 255, 255, (22.0 * reveal) as u8]);
         }
         let fg = Color::rgba(
@@ -1464,13 +1530,15 @@ pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
     floating_bar_rect_for(canvas_w, bar_y, true)
 }
 
-/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`, `Settings`).
-pub fn floating_bar_buttons_for(
+/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`/`Cancel`, `Settings`).
+pub fn floating_bar_buttons_for_state(
     canvas_w: u32,
     bar_y: i32,
+    processing: bool,
     show_solve: bool,
 ) -> Vec<(PanelHit, Rect)> {
-    let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
+    let show_action = processing || show_solve;
+    let bar = floating_bar_rect_for(canvas_w, bar_y, show_action);
     let x0 = bar.x;
     let y = bar.y + 6;
     let mut out = vec![
@@ -1493,9 +1561,14 @@ pub fn floating_bar_buttons_for(
             },
         ),
     ];
-    if show_solve {
+    if show_action {
+        let hit = if processing {
+            PanelHit::CancelInference
+        } else {
+            PanelHit::SendNow
+        };
         out.push((
-            PanelHit::SendNow,
+            hit,
             Rect {
                 x: x0 + 448,
                 y,
@@ -1514,6 +1587,15 @@ pub fn floating_bar_buttons_for(
         },
     ));
     out
+}
+
+/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`, `Settings`).
+pub fn floating_bar_buttons_for(
+    canvas_w: u32,
+    bar_y: i32,
+    show_solve: bool,
+) -> Vec<(PanelHit, Rect)> {
+    floating_bar_buttons_for_state(canvas_w, bar_y, false, show_solve)
 }
 
 /// Clickable controls inside the full floating bar (`Capture`, `Start over`, `Solve`, `Settings`).
@@ -1606,7 +1688,7 @@ pub fn floating_tray_buttons(pbox: PanelBox) -> Vec<(PanelHit, Rect)> {
 
 /// Hit-test unified floating bar, screenshots stacked above it, and dynamic tray below it.
 #[allow(clippy::too_many_arguments)]
-pub fn floating_hit_test(
+pub fn floating_hit_test_state(
     canvas_w: u32,
     bar_y: i32,
     tray: Option<PanelBox>,
@@ -1616,6 +1698,7 @@ pub fn floating_hit_test(
     x: f32,
     y: f32,
     shot_count: usize,
+    processing: bool,
     show_solve: bool,
 ) -> Option<PanelHit> {
     if menu_open {
@@ -1628,7 +1711,7 @@ pub fn floating_hit_test(
             return Some(hit);
         }
     }
-    for (hit, rect) in floating_bar_buttons_for(canvas_w, bar_y, show_solve) {
+    for (hit, rect) in floating_bar_buttons_for_state(canvas_w, bar_y, processing, show_solve) {
         if in_rect(rect, x, y) {
             return Some(hit);
         }
@@ -1658,6 +1741,25 @@ pub fn floating_hit_test(
         }
     }
     None
+}
+
+/// Hit-test unified floating bar, screenshots stacked above it, and dynamic tray below it.
+#[allow(clippy::too_many_arguments)]
+pub fn floating_hit_test(
+    canvas_w: u32,
+    bar_y: i32,
+    tray: Option<PanelBox>,
+    view_mode: ViewMode,
+    pane: SettingsPane,
+    menu_open: bool,
+    x: f32,
+    y: f32,
+    shot_count: usize,
+    show_solve: bool,
+) -> Option<PanelHit> {
+    floating_hit_test_state(
+        canvas_w, bar_y, tray, view_mode, pane, menu_open, x, y, shot_count, false, show_solve,
+    )
 }
 
 /// Hit-test the dedicated Hex-style floating Settings window (`820 x 560`).
