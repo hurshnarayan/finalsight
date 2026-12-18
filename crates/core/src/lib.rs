@@ -28,8 +28,9 @@ pub use physics::{
 pub use preview::{preview_hit_test, PreviewHit, PreviewRenderer};
 pub use render::{FloatingLayout, FooterStatus, PanelRenderFrame, PanelRenderer};
 pub use settings_ui::{
-    floating_above_thumb_hit, floating_bar_buttons, floating_bar_buttons_for, floating_bar_rect,
-    floating_bar_rect_for, floating_bar_shows_solve, floating_hit_test, floating_tray_buttons,
+    floating_above_thumb_hit, floating_bar_buttons, floating_bar_buttons_for,
+    floating_bar_buttons_for_state, floating_bar_rect, floating_bar_rect_for,
+    floating_bar_shows_solve, floating_hit_test, floating_hit_test_state, floating_tray_buttons,
     hit_test, hit_test_in, settings_window_hit_test, thumbnail_hit, thumbnail_hit_in, PanelBox,
     PanelHit, SettingsPane, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP,
     FLOAT_BAR_H, FLOAT_BAR_W, FLOAT_SHOTS_ROW_H, FLOAT_SHOT_GAP, FLOAT_SHOT_H, FLOAT_SHOT_W,

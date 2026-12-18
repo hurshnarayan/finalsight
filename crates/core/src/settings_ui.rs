@@ -194,6 +194,7 @@ pub enum PanelHit {
     // Bottom bar (Solver)
     NewSession,
     SendNow,
+    CancelInference,
     OpenSettings,
     PreviewShot(usize),
     DeleteShot(usize),
@@ -1435,13 +1436,15 @@ pub fn floating_bar_rect(canvas_w: u32, bar_y: i32) -> Rect {
     floating_bar_rect_for(canvas_w, bar_y, true)
 }
 
-/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`, `Settings`).
-pub fn floating_bar_buttons_for(
+/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`/`Cancel`, `Settings`).
+pub fn floating_bar_buttons_for_state(
     canvas_w: u32,
     bar_y: i32,
+    processing: bool,
     show_solve: bool,
 ) -> Vec<(PanelHit, Rect)> {
-    let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
+    let show_action = processing || show_solve;
+    let bar = floating_bar_rect_for(canvas_w, bar_y, show_action);
     let x0 = bar.x;
     let y = bar.y + 6;
     let mut out = vec![
@@ -1464,9 +1467,14 @@ pub fn floating_bar_buttons_for(
             },
         ),
     ];
-    if show_solve {
+    if show_action {
+        let hit = if processing {
+            PanelHit::CancelInference
+        } else {
+            PanelHit::SendNow
+        };
         out.push((
-            PanelHit::SendNow,
+            hit,
             Rect {
                 x: x0 + 448,
                 y,
@@ -1485,6 +1493,15 @@ pub fn floating_bar_buttons_for(
         },
     ));
     out
+}
+
+/// Clickable controls inside the floating bar (`Capture`, `Start over`, optional `Solve`, `Settings`).
+pub fn floating_bar_buttons_for(
+    canvas_w: u32,
+    bar_y: i32,
+    show_solve: bool,
+) -> Vec<(PanelHit, Rect)> {
+    floating_bar_buttons_for_state(canvas_w, bar_y, false, show_solve)
 }
 
 /// Clickable controls inside the full floating bar (`Capture`, `Start over`, `Solve`, `Settings`).
@@ -1577,7 +1594,7 @@ pub fn floating_tray_buttons(pbox: PanelBox) -> Vec<(PanelHit, Rect)> {
 
 /// Hit-test unified floating bar, screenshots stacked above it, and dynamic tray below it.
 #[allow(clippy::too_many_arguments)]
-pub fn floating_hit_test(
+pub fn floating_hit_test_state(
     canvas_w: u32,
     bar_y: i32,
     tray: Option<PanelBox>,
@@ -1587,6 +1604,7 @@ pub fn floating_hit_test(
     x: f32,
     y: f32,
     shot_count: usize,
+    processing: bool,
     show_solve: bool,
 ) -> Option<PanelHit> {
     if menu_open {
@@ -1599,7 +1617,7 @@ pub fn floating_hit_test(
             return Some(hit);
         }
     }
-    for (hit, rect) in floating_bar_buttons_for(canvas_w, bar_y, show_solve) {
+    for (hit, rect) in floating_bar_buttons_for_state(canvas_w, bar_y, processing, show_solve) {
         if in_rect(rect, x, y) {
             return Some(hit);
         }
@@ -1629,6 +1647,25 @@ pub fn floating_hit_test(
         }
     }
     None
+}
+
+/// Hit-test unified floating bar, screenshots stacked above it, and dynamic tray below it.
+#[allow(clippy::too_many_arguments)]
+pub fn floating_hit_test(
+    canvas_w: u32,
+    bar_y: i32,
+    tray: Option<PanelBox>,
+    view_mode: ViewMode,
+    pane: SettingsPane,
+    menu_open: bool,
+    x: f32,
+    y: f32,
+    shot_count: usize,
+    show_solve: bool,
+) -> Option<PanelHit> {
+    floating_hit_test_state(
+        canvas_w, bar_y, tray, view_mode, pane, menu_open, x, y, shot_count, false, show_solve,
+    )
 }
 
 /// Hit-test the dedicated Hex-style floating Settings window (`820 x 560`).

@@ -16,7 +16,7 @@ use crate::hud::{
 };
 use crate::icons::{draw_icon, Icon};
 use crate::settings_ui::{
-    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons_for, floating_bar_rect,
+    draw_morph_menu_in, draw_settings_view_in, floating_bar_buttons_for_state, floating_bar_rect,
     floating_bar_rect_for, floating_bar_shows_solve, floating_tray_buttons, hover_in,
     solver_bottom_buttons_in, solver_header_buttons_in, solver_top_pill_tint, water_chip_tint,
     PanelBox, PanelHit, SettingsPane, TextPainter, UiSettingsSnapshot, ViewMode, FLOAT_BAR_GAP,
@@ -28,7 +28,8 @@ use crate::theme::{
     draw_buffer_glyphs, draw_hairline, draw_hex_glass_shell, draw_vertical_hairline,
     fill_rounded_rect, normalize_scale, resolve_sans_family, set_scaled_metrics, set_scaled_size,
     stroke_rounded_rect, Canvas, CARD_BORDER, GLASS_TINT, HEX_GLASS_CHIP, HEX_GLASS_DIVIDER,
-    INK_CODE, INK_PRIMARY, INK_SECONDARY, KEYCAP_SURFACE, THUMB_BG, WATER_CYAN, WATER_MINT,
+    INK_CODE, INK_PRIMARY, INK_SECONDARY, KEYCAP_SURFACE, THUMB_BG, WATER_CORAL, WATER_CYAN,
+    WATER_MINT,
 };
 use crate::{Error, Rect, Result, RgbaImage, ShotBuffer};
 
@@ -82,6 +83,8 @@ pub struct PanelRenderFrame<'a> {
     pub menu_reveal: f32,
     pub hover: Option<(f32, f32)>,
     pub saved_flash: bool,
+    pub copied_flash: bool,
+    pub toast_activity: Option<HudActivity>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,7 +403,7 @@ impl PanelRenderer {
         } else if let Some(toast) = status_badge {
             let show_solve = floating_bar_shows_solve(
                 shot_count,
-                spec.activity.is_processing(),
+                spec.activity.is_inferring(),
                 has_answer,
                 spec.activity == HudActivity::Error,
             );
@@ -410,7 +413,7 @@ impl PanelRenderer {
                 layout.bar_y,
                 show_solve,
                 toast,
-                spec.activity,
+                spec.toast_activity.unwrap_or(spec.activity),
             );
         }
 
@@ -538,32 +541,31 @@ impl PanelRenderer {
     ) {
         let shot_count = spec.shots.shots().len();
         let has_content = shot_count > 0 || !spec.text.is_empty();
-        let processing = spec.activity.is_processing();
+        let processing = spec.activity.is_inferring();
         let failed = spec.activity == HudActivity::Error;
         let show_solve = floating_bar_shows_solve(shot_count, processing, has_answer, failed);
         let bar = floating_bar_rect_for(canvas_w, bar_y, show_solve);
         let accent = spec.activity.accent();
         let bar_alpha = self.opacity.clamp(176, 212);
         // Clean Hex glass shell with zero hard pill borders.
-        draw_hex_glass_shell(
-            frame,
-            bar,
-            12.0,
-            bar_alpha,
-            spec.activity.is_processing().then_some(accent),
-        );
+        draw_hex_glass_shell(frame, bar, 12.0, bar_alpha, processing.then_some(accent));
 
-        for (hit, rect) in floating_bar_buttons_for(canvas_w, bar_y, show_solve) {
+        for (hit, rect) in floating_bar_buttons_for_state(canvas_w, bar_y, processing, show_solve) {
             let hovered = hover_in(rect, spec.hover);
             match hit {
                 PanelHit::CaptureShot => {
-                    if hovered {
+                    if hovered && !processing {
                         fill_rounded_rect(frame, rect, 7.0, HEX_GLASS_CHIP);
                     }
                     let shot_label = if shot_count == 0 {
                         "Take Screenshot"
                     } else {
                         "Take Another Screenshot"
+                    };
+                    let shot_ink = if processing {
+                        Color::rgba(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 125)
+                    } else {
+                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
                     };
                     self.draw_sized_label(
                         frame,
@@ -575,7 +577,7 @@ impl PanelRenderer {
                             height: 18,
                         },
                         12.0,
-                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                        shot_ink,
                         Weight::MEDIUM,
                     );
                     self.draw_vector_keycaps(
@@ -620,6 +622,43 @@ impl PanelRenderer {
                             KeyCap::Vec(Icon::KeyShift),
                             KeyCap::Char("N"),
                         ],
+                    );
+                }
+                PanelHit::CancelInference => {
+                    let chip = if hovered {
+                        [78, 30, 34, 195]
+                    } else {
+                        [54, 24, 28, 165]
+                    };
+                    fill_rounded_rect(frame, rect, 7.0, chip);
+                    draw_icon(
+                        frame,
+                        Icon::X,
+                        (rect.x + 12) as f32,
+                        (rect.y + 9) as f32,
+                        13.0,
+                        [WATER_CORAL[0], WATER_CORAL[1], WATER_CORAL[2], 240],
+                    );
+                    self.draw_sized_label(
+                        frame,
+                        "Cancel",
+                        Rect {
+                            x: rect.x + 31,
+                            y: rect.y + 8,
+                            width: 54,
+                            height: 18,
+                        },
+                        12.0,
+                        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+                        Weight::MEDIUM,
+                    );
+                    draw_thinking_dots(
+                        frame,
+                        (rect.x + 92) as f32,
+                        (rect.y + 16) as f32,
+                        spec.phase,
+                        false,
+                        0.9,
                     );
                 }
                 PanelHit::SendNow => {
@@ -844,7 +883,7 @@ impl PanelRenderer {
             tray_rect,
             14.0,
             tray_alpha,
-            spec.activity.is_processing().then_some(accent),
+            spec.activity.is_inferring().then_some(accent),
         );
 
         if spec.view_mode == ViewMode::Settings {
@@ -879,7 +918,7 @@ impl PanelRenderer {
             return;
         }
 
-        if spec.activity.is_processing() {
+        if spec.activity.is_inferring() {
             draw_water_wave_bar(
                 frame,
                 (pbox.bx + FLOAT_TRAY_INSET) as f32,
@@ -893,9 +932,9 @@ impl PanelRenderer {
         let content_x = pbox.bx + FLOAT_TRAY_INSET;
         let content_w = (pbox.w - FLOAT_TRAY_INSET * 2).max(240) as u32;
         let show_wait =
-            spec.activity.is_processing() && !has_answer && text_is_waiting_stub(spec.text);
+            spec.activity.is_inferring() && !has_answer && text_is_waiting_stub(spec.text);
 
-        let header_title = if show_wait || spec.activity.is_processing() {
+        let header_title = if show_wait || spec.activity.is_inferring() {
             "Analyzing Problem (^⌥JK scroll)"
         } else {
             "Solution"
@@ -914,6 +953,8 @@ impl PanelRenderer {
             Weight::SEMIBOLD,
         );
         if let Some(badge) = status_badge {
+            let badge_act = spec.toast_activity.unwrap_or(spec.activity);
+            let badge_accent = badge_act.accent();
             let badge_rect = Rect {
                 x: content_x + content_w as i32 - 172,
                 y: pbox.by + 14,
@@ -923,11 +964,11 @@ impl PanelRenderer {
             fill_rounded_rect(frame, badge_rect, 11.0, HEX_GLASS_CHIP);
             draw_icon(
                 frame,
-                spec.activity.icon(),
+                badge_act.icon(),
                 (badge_rect.x + 8) as f32,
                 (badge_rect.y + 5) as f32,
                 12.0,
-                [accent[0], accent[1], accent[2], 235],
+                [badge_accent[0], badge_accent[1], badge_accent[2], 235],
             );
             self.draw_sized_label(
                 frame,
@@ -1018,7 +1059,7 @@ impl PanelRenderer {
                     );
                 }
                 PanelHit::Copy => {
-                    let copied = spec.activity == HudActivity::Copied;
+                    let copied = spec.copied_flash || spec.activity == HudActivity::Copied;
                     if copied {
                         fill_rounded_rect(frame, rect, 7.0, [32, 62, 49, 195]);
                     } else if hovered || spec.footer.has_code {
@@ -2946,6 +2987,8 @@ mod tests {
                 menu_reveal: 0.0,
                 hover: None,
                 saved_flash: false,
+                copied_flash: false,
+                toast_activity: None,
             })
             .expect("waiting frame");
         let first = renderer
@@ -2963,6 +3006,8 @@ mod tests {
                 menu_reveal: 0.0,
                 hover: None,
                 saved_flash: false,
+                copied_flash: false,
+                toast_activity: None,
             })
             .expect("first mock frame");
         assert_ne!(
@@ -2987,6 +3032,8 @@ mod tests {
                 menu_reveal: 0.0,
                 hover: None,
                 saved_flash: false,
+                copied_flash: false,
+                toast_activity: None,
             })
             .expect("scrolled mock frame");
         let fixed = ((DOCK_Y as u32 + 2) * CANVAS_W * 4) as usize;
@@ -3017,6 +3064,8 @@ mod tests {
                 menu_reveal: 0.0,
                 hover: None,
                 saved_flash: false,
+                copied_flash: false,
+                toast_activity: None,
             })
             .expect("after eviction");
         assert_eq!(renderer.thumbnails.len(), 1);
@@ -3038,6 +3087,8 @@ mod tests {
                 menu_reveal: 0.0,
                 hover: Some((40.0, 60.0)),
                 saved_flash: true,
+                copied_flash: false,
+                toast_activity: None,
             })
             .expect("settings frame");
         assert_eq!(settings_frame.width(), CANVAS_W);
@@ -3079,6 +3130,8 @@ mod tests {
                     menu_reveal: 0.0,
                     hover: None,
                     saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
                 },
                 Some((304.0, 220.0)),
             )
@@ -3107,6 +3160,8 @@ mod tests {
                     menu_reveal: 0.0,
                     hover: None,
                     saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
                 },
                 None,
             )
@@ -3167,6 +3222,8 @@ mod tests {
                     menu_reveal: 0.0,
                     hover: None,
                     saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
                 },
                 toast_layout,
                 false,
@@ -3275,6 +3332,8 @@ mod tests {
                     menu_reveal: 0.0,
                     hover: None,
                     saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
                 },
                 long_layout,
                 true,
@@ -3359,6 +3418,8 @@ mod tests {
                     menu_reveal: 0.0,
                     hover: None,
                     saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
                 },
                 loading_layout,
                 false,
@@ -3367,6 +3428,54 @@ mod tests {
             .expect("floating loading cue frame");
         assert_eq!(loading_img.width(), FLOAT_TRAY_W as u32 * 2);
         assert_eq!(loading_img.height(), loading_layout.canvas_h * 2);
+
+        assert_eq!(
+            crate::floating_hit_test_state(
+                loading_layout.canvas_w,
+                loading_layout.bar_y,
+                loading_layout.tray,
+                ViewMode::Solver,
+                SettingsPane::General,
+                false,
+                460.0,
+                (loading_layout.bar_y + 18) as f32,
+                1,
+                true,
+                true,
+            ),
+            Some(PanelHit::CancelInference)
+        );
+        let copied_img = float_renderer
+            .render_floating_premultiplied(
+                &PanelRenderFrame {
+                    text: "```python\ndef f(x):\n    return x\n```\n",
+                    shots: &shots,
+                    footer: &footer,
+                    activity: HudActivity::Done,
+                    phase: 0.0,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &settings,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: None,
+                    saved_flash: false,
+                    copied_flash: true,
+                    toast_activity: None,
+                },
+                long_layout,
+                true,
+                None,
+            )
+            .expect("copied flash tray img");
+        let pbox = long_layout.tray.expect("tray box");
+        let copy_x = ((pbox.bx + pbox.w - 24 - 120) * 2) as u32;
+        let copy_y = ((pbox.footer_y + 8) * 2) as u32;
+        assert_ne!(
+            copied_img.get_pixel(copy_x, copy_y),
+            rendered_float.get_pixel(copy_x, copy_y)
+        );
 
         let err_layout = float_renderer.measure_floating_layout(
             "Inference timed out after 30 seconds",

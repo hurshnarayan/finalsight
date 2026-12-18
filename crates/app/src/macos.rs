@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
-    encode_shot, floating_bar_shows_solve, floating_hit_test, last_code_block, preview_hit_test,
-    settings_window_hit_test, AppendShot, Config, CursorCueRenderer, CursorCueStyle, Error,
-    FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent, NotchQueue, Overlay,
-    PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result,
-    SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode, FLOAT_BAR_COMPACT_W,
-    FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
+    encode_shot, floating_bar_shows_solve, floating_hit_test_state, last_code_block,
+    preview_hit_test, settings_window_hit_test, AppendShot, Config, CursorCueRenderer,
+    CursorCueStyle, Error, FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent,
+    NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit,
+    PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode,
+    FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
     copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor, cursor_screen,
@@ -23,7 +23,7 @@ use objc2::MainThreadMarker;
 
 const CURSOR_ERROR_HOLD: Duration = Duration::from_secs(4);
 const TOAST_TTL: Duration = Duration::from_millis(1400);
-const BULGE_TTL: Duration = Duration::from_millis(2400);
+const COPIED_FLASH_TTL: Duration = Duration::from_millis(2000);
 const ATTENTION_TTL: Duration = Duration::from_millis(2600);
 const SAVED_FLASH_TTL: Duration = Duration::from_millis(1400);
 const STREAM_PAINT_INTERVAL: Duration = Duration::from_millis(90);
@@ -89,6 +89,7 @@ struct Session {
     settings_hover: Option<(f32, f32)>,
     settings_hover_hit: Option<PanelHit>,
     saved_until: Option<Instant>,
+    copied_until: Option<Instant>,
     cursor_cue_enabled: bool,
     hover_notch_enabled: bool,
     cursor_x: Spring,
@@ -117,7 +118,7 @@ impl Session {
     fn show_solve(&self) -> bool {
         floating_bar_shows_solve(
             self.shots.shots().len(),
-            self.activity.is_processing(),
+            self.activity.is_inferring(),
             self.has_answer(),
             self.activity == HudActivity::Error,
         )
@@ -131,6 +132,8 @@ impl Session {
         self.answer.clear();
         self.code = None;
         self.finished = None;
+        self.copied_until = None;
+        self.expanded = false;
         self.stream_dirty = false;
         self.cached_content_layout = None;
         self.cursor_error_until = None;
@@ -209,11 +212,12 @@ impl Session {
         self.view_mode = ViewMode::Solver;
         self.notice = None;
         self.finished = None;
+        self.copied_until = None;
         self.activity = HudActivity::Done;
         self.notch_queue.clear_transient();
         self.notch_queue
             .set_base("Ready", None, HudActivity::Idle, PillMode::Idle);
-        self.notch_queue.push(
+        self.notch_queue.replace(
             "Started over · Cleared",
             None,
             HudActivity::Done,
@@ -224,6 +228,29 @@ impl Session {
         self.panel_dirty = true;
     }
 
+    fn cancel_inference(&mut self) {
+        self.invalidate_answer();
+        self.notice = None;
+        self.activity = HudActivity::Idle;
+        let n = self.shots.shots().len();
+        let cap = self.shots.capacity();
+        let base = if n > 0 {
+            format!("{n}/{cap} ready")
+        } else {
+            "Ready".into()
+        };
+        self.notch_queue
+            .set_base(base, None, HudActivity::Idle, PillMode::Idle);
+        self.notch_queue.replace(
+            "Inference cancelled",
+            None,
+            HudActivity::Idle,
+            PillMode::Attention,
+            TOAST_TTL,
+        );
+        self.panel_dirty = true;
+    }
+
     fn copy_solution(&mut self) {
         let fallback = last_code_block(&self.answer)
             .filter(|code| !code.trim().is_empty())
@@ -231,19 +258,11 @@ impl Session {
         match self.code.as_deref().or(fallback.as_deref()) {
             Some(code) => match copy_text(code) {
                 Ok(()) => {
-                    let lines = code.lines().count();
-                    self.notch_queue.push(
-                        "Copied to clipboard",
-                        Some(format!("C++17 · {lines} lines")),
-                        HudActivity::Copied,
-                        PillMode::DoneBulge,
-                        BULGE_TTL,
-                    );
-                    let msg = format!("Code copied\n\n{}", self.answer);
-                    self.set_status(msg, HudActivity::Copied);
+                    self.copied_until = Some(Instant::now() + COPIED_FLASH_TTL);
+                    self.panel_dirty = true;
                 }
                 Err(error) => {
-                    self.notch_queue.push(
+                    self.notch_queue.replace(
                         "Copy failed",
                         None,
                         HudActivity::Error,
@@ -254,7 +273,7 @@ impl Session {
                 }
             },
             None => {
-                self.notch_queue.push(
+                self.notch_queue.replace(
                     "No solution to copy yet",
                     None,
                     HudActivity::Error,
@@ -281,7 +300,7 @@ impl Session {
                 } else {
                     ("Scroll mode", "Interactive notch card")
                 };
-                self.notch_queue.push(
+                self.notch_queue.replace(
                     title,
                     Some(sub.into()),
                     HudActivity::Capturing,
@@ -316,12 +335,16 @@ impl Session {
                 return;
             }
             PanelHit::NewSession => self.new_session(),
+            PanelHit::CancelInference => self.cancel_inference(),
             PanelHit::SendNow => {
+                if self.activity.is_inferring() {
+                    return;
+                }
                 if let Some(shots) = self.shots.force_send() {
                     submit(session, self, shots);
                     return;
                 }
-                self.notch_queue.push(
+                self.notch_queue.replace(
                     "Capture first",
                     None,
                     HudActivity::Error,
@@ -641,7 +664,7 @@ impl Session {
                 PillMode::Idle,
             );
         }
-        self.notch_queue.push(
+        self.notch_queue.replace(
             format!("Removed #{}", index + 1),
             None,
             HudActivity::Done,
@@ -683,6 +706,17 @@ impl Session {
     }
 
     fn request_capture(&mut self) {
+        if self.activity.is_inferring() {
+            self.notch_queue.replace(
+                "Cancel inference first",
+                None,
+                HudActivity::Error,
+                PillMode::Attention,
+                TOAST_TTL,
+            );
+            self.panel_dirty = true;
+            return;
+        }
         let target = MacCapture::cursor_target(self.config.capture_window_bounds);
         let request = Request {
             target,
@@ -690,36 +724,34 @@ impl Session {
         };
         match self.capture_send.try_send(request) {
             Ok(()) => {
-                self.notch_queue.set_base(
-                    "Capturing",
+                self.notch_queue.replace(
+                    "Capturing…",
                     None,
                     HudActivity::Capturing,
-                    PillMode::Processing,
+                    PillMode::Idle,
+                    TOAST_TTL,
                 );
-                self.activity = HudActivity::Capturing;
                 self.panel_dirty = true;
             }
             Err(mpsc::TrySendError::Full(_)) => {
-                self.notch_queue.push(
+                self.notch_queue.replace(
                     "Queue full",
                     None,
                     HudActivity::Error,
                     PillMode::Attention,
                     ATTENTION_TTL,
                 );
-                self.activity = HudActivity::Error;
                 self.panel_dirty = true;
             }
             Err(mpsc::TrySendError::Disconnected(_)) => {
-                self.notch_queue.push(
+                self.notch_queue.replace(
                     "Capture offline",
                     None,
                     HudActivity::Error,
                     PillMode::Attention,
                     ATTENTION_TTL,
                 );
-                self.activity = HudActivity::Error;
-                self.panel_dirty = true;
+                self.set_status("Capture worker is offline", HudActivity::Error);
             }
         }
     }
@@ -727,6 +759,7 @@ impl Session {
     fn hide_all(&mut self) {
         self.visible = false;
         self.expanded = false;
+        self.copied_until = None;
         self.floating_uploaded = false;
         self.last_layout = None;
         self.cached_content_layout = None;
@@ -785,6 +818,10 @@ impl Session {
             self.saved_until = None;
             self.panel_dirty = true;
         }
+        if self.copied_until.is_some_and(|until| now >= until) {
+            self.copied_until = None;
+            self.panel_dirty = true;
+        }
 
         if self.pending_scroll.abs() > 0.01 {
             let delta = std::mem::take(&mut self.pending_scroll);
@@ -807,7 +844,7 @@ impl Session {
         }
         let (_, _, pill_activity, queue_mode, _) = self.notch_queue.current();
 
-        if self.activity.is_processing() || pill_activity.is_processing() {
+        if self.activity.is_inferring() || pill_activity.is_inferring() {
             self.phase = (self.phase + dt * 2.7) % (std::f32::consts::TAU * 16.0);
         }
 
@@ -831,7 +868,7 @@ impl Session {
             let measured = self.renderer.measure_floating_layout(
                 body_text,
                 shot_count,
-                self.activity.is_processing(),
+                self.activity.is_inferring(),
                 has_answer,
                 self.activity == HudActivity::Error,
                 queue_pending,
@@ -925,8 +962,9 @@ impl Session {
         self.draw_floating(target_layout, has_answer, queue_pending, now);
         let _ = queue_mode;
 
-        let still_animating = self.activity.is_processing()
+        let still_animating = self.activity.is_inferring()
             || self.saved_until.is_some()
+            || self.copied_until.is_some()
             || self.pending_scroll.abs() > 0.01
             || self.panel_dirty
             || self.stream_dirty
@@ -994,9 +1032,9 @@ impl Session {
         } else {
             self.notice.as_deref().unwrap_or_default()
         };
-        let shimmer_due = self.activity.is_processing()
+        let shimmer_due = self.activity.is_inferring()
             && now.duration_since(self.last_shimmer) >= STREAM_PAINT_INTERVAL;
-        let resize_due = if self.activity.is_processing() {
+        let resize_due = if self.activity.is_inferring() {
             shimmer_due
         } else {
             self.last_layout != Some(layout)
@@ -1013,11 +1051,24 @@ impl Session {
             self.last_layout = Some(layout);
             let snapshot = self.settings_snapshot();
             let saved_flash = self.saved_until.is_some_and(|until| now < until);
-            let (toast_title, _, _, _, _) = self.notch_queue.current();
-            let status_badge = if self.activity.is_processing() || has_toast {
-                Some(toast_title)
+            let copied_flash = self.copied_until.is_some_and(|until| now < until);
+            let (toast_title, _, toast_activity, _, _) = self.notch_queue.current();
+            let (status_badge, badge_activity) = if layout.tray.is_some() {
+                if self.activity.is_inferring() {
+                    if has_toast && toast_activity == HudActivity::Error {
+                        (Some(toast_title), Some(HudActivity::Error))
+                    } else {
+                        (Some(self.notch_queue.base_title()), Some(self.activity))
+                    }
+                } else if has_toast && toast_activity == HudActivity::Error {
+                    (Some(toast_title), Some(HudActivity::Error))
+                } else {
+                    (None, None)
+                }
+            } else if has_toast {
+                (Some(toast_title), Some(toast_activity))
             } else {
-                None
+                (None, None)
             };
             let shown = self
                 .renderer
@@ -1036,6 +1087,8 @@ impl Session {
                         menu_reveal: self.menu_reveal.x,
                         hover: self.hover,
                         saved_flash,
+                        copied_flash,
+                        toast_activity: badge_activity,
                     },
                     layout,
                     has_answer,
@@ -1069,13 +1122,13 @@ impl Session {
             let emerge = self.cursor_emerge.x.clamp(0.0, 1.0);
             let opacity = self.cursor_alpha.x.clamp(0.0, 1.0);
             let cue = (expand > 0.02).then(|| self.cursor_error_cue()).flatten();
-            let wave_q = if self.activity.is_processing() && tint <= 0.01 {
+            let wave_q = if self.activity.is_inferring() && tint <= 0.01 {
                 ((0.5 - 0.5 * (self.phase * 1.15).cos()) * 64.0).round() as i32
             } else {
                 0
             };
             let key = CursorRenderKey {
-                is_processing: self.activity.is_processing(),
+                is_processing: self.activity.is_inferring(),
                 wave_q,
                 emerge_q: (emerge * 48.0).round() as i32,
                 expand_q: (expand * 48.0).round() as i32,
@@ -1210,6 +1263,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             settings_hover: None,
             settings_hover_hit: None,
             saved_until: None,
+            copied_until: None,
             cursor_cue_enabled: true,
             hover_notch_enabled: false,
             cursor_x: Spring::at(0.0),
@@ -1260,8 +1314,9 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 return;
             };
             let show_solve = state.show_solve();
+            let processing = state.activity.is_inferring();
             let hit = pos.and_then(|(x, y)| {
-                floating_hit_test(
+                floating_hit_test_state(
                     layout.canvas_w,
                     layout.bar_y,
                     layout.tray,
@@ -1271,6 +1326,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                     x,
                     y,
                     state.shots.shots().len(),
+                    processing,
                     show_solve,
                 )
             });
@@ -1295,7 +1351,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
         let Some(layout) = state.last_layout else {
             return;
         };
-        let hit = floating_hit_test(
+        let hit = floating_hit_test_state(
             layout.canvas_w,
             layout.bar_y,
             layout.tray,
@@ -1305,6 +1361,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             x,
             y,
             state.shots.shots().len(),
+            state.activity.is_inferring(),
             state.show_solve(),
         );
         if let Some(hit) = hit {
@@ -1456,7 +1513,9 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                         return;
                     };
                     let mut state = session.get(main).borrow_mut();
-                    if request.generation != state.generation.load(Ordering::Relaxed) {
+                    if request.generation != state.generation.load(Ordering::Relaxed)
+                        || state.activity.is_inferring()
+                    {
                         return;
                     }
                     let (message, activity) = match jpeg {
@@ -1471,10 +1530,10 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                                     HudActivity::Idle,
                                     PillMode::Idle,
                                 );
-                                state.notch_queue.push(
+                                state.notch_queue.replace(
                                     format!("Shot {n} captured"),
                                     Some(format!(
-                                        "{n}/{cap} ready · Press Ctrl+Shift+Return or Send"
+                                        "{n}/{cap} ready · Press Ctrl+Shift+Return or Solve"
                                     )),
                                     HudActivity::Capturing,
                                     PillMode::DoneBulge,
@@ -1489,23 +1548,23 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                                 (String::new(), HudActivity::Idle)
                             }
                             AppendShot::Duplicate => {
-                                state.notch_queue.push(
+                                state.notch_queue.replace(
                                     "Already captured",
                                     None,
                                     HudActivity::Error,
                                     PillMode::Attention,
                                     TOAST_TTL,
                                 );
-                                let msg = if state.answer.is_empty() {
-                                    "Already captured".into()
+                                let activity = if state.answer.is_empty() {
+                                    HudActivity::Idle
                                 } else {
-                                    format!("Already captured\n\n{}", state.answer)
+                                    HudActivity::Done
                                 };
-                                (msg, state.activity)
+                                (String::new(), activity)
                             }
                         },
                         Err(error) => {
-                            state.notch_queue.push(
+                            state.notch_queue.replace(
                                 "Capture failed",
                                 None,
                                 HudActivity::Error,
@@ -1536,10 +1595,14 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 state.reveal(&session);
             }
             Action::Send => {
+                if state.activity.is_inferring() {
+                    state.reveal(&session);
+                    return;
+                }
                 if let Some(shots) = state.shots.force_send() {
                     submit(&session, &mut state, shots);
                 } else {
-                    state.notch_queue.push(
+                    state.notch_queue.replace(
                         "Capture a shot first",
                         None,
                         HudActivity::Error,
@@ -1553,7 +1616,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             Action::DropLast => {
                 if state.shots.drop_last(Instant::now()) {
                     state.invalidate_answer();
-                    state.notch_queue.push(
+                    state.notch_queue.replace(
                         "Dropped last shot",
                         None,
                         HudActivity::Done,
@@ -1628,7 +1691,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 if state.visible {
                     state.hide_all();
                 } else {
-                    if !state.answer.is_empty() || state.activity.is_processing() {
+                    if !state.answer.is_empty() || state.activity.is_inferring() {
                         state.expanded = true;
                     }
                     state.reveal(&session);
@@ -1747,31 +1810,12 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                             .map(str::to_owned);
                                         state.finished = Some((elapsed, tokens));
                                         state.activity = HudActivity::Done;
-                                        let secs = elapsed.as_secs_f64();
-                                        let n = state.shots.shots().len();
-                                        let sub = match tokens {
-                                            Some(tok) => {
-                                                format!(
-                                                    "{n} shots · {} · {secs:.1}s · {tok}t",
-                                                    state.model
-                                                )
-                                            }
-                                            None => {
-                                                format!("{n} shots · {} · {secs:.1}s", state.model)
-                                            }
-                                        };
+                                        state.notch_queue.clear_transient();
                                         state.notch_queue.set_base(
                                             "Ready",
                                             None,
                                             HudActivity::Idle,
                                             PillMode::Idle,
-                                        );
-                                        state.notch_queue.push(
-                                            "Solution ready",
-                                            Some(sub),
-                                            HudActivity::Done,
-                                            PillMode::DoneBulge,
-                                            BULGE_TTL,
                                         );
                                     }
                                     InferenceEvent::Failed(error) => {
@@ -1786,7 +1830,7 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                             HudActivity::Idle,
                                             PillMode::Idle,
                                         );
-                                        state.notch_queue.push(
+                                        state.notch_queue.replace(
                                             "Inference failed",
                                             None,
                                             HudActivity::Error,
@@ -1814,6 +1858,7 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
             state.expanded = true;
             state.view_mode = ViewMode::Solver;
             state.menu_open = false;
+            state.notch_queue.clear_transient();
             let noun = if shot_count == 1 { "shot" } else { "shots" };
             state.notch_queue.set_base(
                 format!("Inferring · {shot_count} {noun}"),
@@ -1828,7 +1873,7 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
             state.expanded = true;
             state.view_mode = ViewMode::Solver;
             state.menu_open = false;
-            state.notch_queue.push(
+            state.notch_queue.replace(
                 "Inference error",
                 None,
                 HudActivity::Error,

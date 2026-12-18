@@ -61,6 +61,11 @@ impl HudActivity {
     pub fn is_processing(self) -> bool {
         matches!(self, Self::Capturing | Self::Waiting | Self::Inferring)
     }
+
+    /// True only while model inference is actively running (`Waiting` or `Inferring`).
+    pub const fn is_inferring(self) -> bool {
+        matches!(self, Self::Waiting | Self::Inferring)
+    }
 }
 
 /// Sizzie's pill and expanded-card silhouette modes.
@@ -162,10 +167,17 @@ impl NotchQueue {
         mode: PillMode,
         duration: Duration,
     ) {
+        let now = Instant::now();
         if self.queue.len() >= 4 {
             self.queue.pop_front();
+            // Guarantee the new head still starts an expiry timer if its slot was None.
+            if let Some((next, slot)) = self.queue.front_mut() {
+                if slot.is_none() {
+                    *slot = Some(now + next.duration);
+                }
+            }
         }
-        let expiry = self.queue.is_empty().then(|| Instant::now() + duration);
+        let expiry = self.queue.is_empty().then(|| now + duration);
         self.queue.push_back((
             NotchNotification {
                 title: title.into(),
@@ -176,6 +188,23 @@ impl NotchQueue {
             },
             expiry,
         ));
+    }
+
+    /// Replace any pending transient notifications with one fresh status notification.
+    pub fn replace(
+        &mut self,
+        title: impl Into<String>,
+        sub: Option<String>,
+        activity: HudActivity,
+        mode: PillMode,
+        duration: Duration,
+    ) {
+        self.queue.clear();
+        self.push(title, sub, activity, mode, duration);
+    }
+
+    pub fn base_title(&self) -> &str {
+        &self.base_title
     }
 
     pub fn clear_transient(&mut self) {
@@ -806,7 +835,7 @@ impl CursorCueRenderer {
 
         let tri_rgb = if error_tint > 0.01 {
             lerp_rgb(CURSOR_BLUE, CURSOR_RED, error_tint)
-        } else if style.activity.is_processing() {
+        } else if style.activity.is_inferring() {
             let wave = 0.5 - 0.5 * (style.phase * 1.15).cos();
             lerp_rgb(CURSOR_BLUE, CURSOR_GREEN, wave)
         } else {
@@ -1193,6 +1222,45 @@ mod tests {
                 0
             )
         );
+    }
+
+    #[test]
+    fn notch_queue_overflow_still_expires_promoted_head_and_replace_clears_backlog() {
+        let mut queue = NotchQueue::default();
+        let ttl = Duration::from_millis(120);
+        for n in 1..=5 {
+            queue.push(
+                format!("Toast {n}"),
+                None,
+                HudActivity::Capturing,
+                PillMode::DoneBulge,
+                ttl,
+            );
+        }
+        assert_eq!(queue.current().0, "Toast 2");
+        let mut t = Instant::now() + Duration::from_millis(140);
+        assert!(queue.prune(t));
+        assert_eq!(queue.current().0, "Toast 3");
+        t += Duration::from_millis(140);
+        assert!(queue.prune(t));
+        assert_eq!(queue.current().0, "Toast 4");
+        t += Duration::from_millis(140);
+        assert!(queue.prune(t));
+        assert_eq!(queue.current().0, "Toast 5");
+        t += Duration::from_millis(140);
+        assert!(!queue.prune(t));
+        assert_eq!(queue.current().0, "Ready");
+
+        queue.push("Stale", None, HudActivity::Idle, PillMode::Idle, ttl);
+        queue.replace(
+            "Shot 3 captured",
+            None,
+            HudActivity::Capturing,
+            PillMode::DoneBulge,
+            ttl,
+        );
+        assert_eq!(queue.current().0, "Shot 3 captured");
+        assert_eq!(queue.current().4, 0);
     }
 
     #[test]
