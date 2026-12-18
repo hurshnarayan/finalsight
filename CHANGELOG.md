@@ -4,6 +4,7 @@
 
 ### Added
 
+- Added `just linux install` for building and installing the Ubuntu development package from source, with grouped recipe listings and printed first-run instructions.
 - Added an experimental niri backend with a nonactivating Wayland overlay, in-memory capture, manual send, preview, scrolling, and clipboard copy.
 - Added an experimental Ubuntu GNOME Wayland backend with a keyboard-controlled XWayland overlay and in-memory ScreenCast portal capture.
 - Added Ubuntu `.deb` packages for ARM64 and AMD64. The package installs an app-menu launcher and keeps per-user settings in the XDG configuration directory.

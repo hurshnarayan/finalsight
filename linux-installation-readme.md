@@ -1,8 +1,59 @@
 # Install Finalsight on Linux
 
-Use the Ubuntu `.deb` if you run GNOME Wayland. If you use niri, follow the [niri setup](#niri) below. Both are development builds.
+On Ubuntu GNOME Wayland, you can build and install from this repository or install a downloaded `.deb`. If you use niri, follow the [niri setup](#niri) below. Both are development builds.
 
 ## Ubuntu GNOME
+
+### Build and install from this repository
+
+Run these steps in Ubuntu's Terminal on the machine where you want to use Finalsight. Quit Finalsight Dev before updating an existing installation.
+
+1. Install the tools and GLib development files needed to compile and package the app.
+
+   ```sh
+   sudo apt install build-essential pkg-config libglib2.0-dev git file
+   ```
+
+2. Install and activate mise if you do not already use it. Follow the Linux setup instructions, then return to this guide. [mise installation instructions](https://mise.jdx.dev/getting-started.html)
+3. Get the source and enter the repository folder. If you already have this branch checked out, open Terminal in that folder and continue to the next step.
+
+   ```sh
+   git clone --branch experiment/wayland-port https://github.com/hurshnarayan/finalsight.git
+   cd finalsight
+   ```
+
+4. Install the tool versions pinned by the repository, then build and install Finalsight Dev as your normal Ubuntu user.
+
+   ```sh
+   mise install
+   mise exec -- just linux install
+   ```
+
+The recipe detects ARM64 or AMD64, builds the experimental release, and creates a `.deb` in `dist/`. It then asks APT to install that package, including the runtime dependencies, app-menu entry, and GNOME cursor extension. Enter your Ubuntu password when asked and approve APT's installation. Your terminal will print the next steps only after installation succeeds.
+
+When the command finishes, continue with [Open Finalsight Dev](#3-open-finalsight-dev). A first installation may need one sign-out and back in for GNOME to discover the cursor extension.
+
+To update later, obtain the source version you want to install, quit Finalsight Dev, and run `mise exec -- just linux install` again. It reinstalls the package even when the version number is unchanged. It keeps your preferences and API key in their existing configuration folder.
+
+### Recipe reference
+
+Run these commands from the repository folder. `just linux install` builds and installs the Ubuntu app. The earlier `just install` and `just install-ubuntu` commands also work.
+
+| Command | What it does |
+| --- | --- |
+| `mise exec -- just --list` | Show recipes grouped by task |
+| `mise exec -- just linux install` | Build, package and install Finalsight Dev on Ubuntu, then print next steps |
+| `mise exec -- just build-experimental` | Build the experimental executable in `target/experimental/release/` |
+| `mise exec -- just package-ubuntu <linux-target> <path-to-binary>` | Create a `.deb` from an existing Linux executable |
+| `mise exec -- just package-wayland <linux-target> <path-to-binary>` | Create a portable archive from an existing Linux executable |
+| `mise exec -- just check` | Type-check the workspace |
+| `mise exec -- just test` | Run the workspace tests |
+
+The package commands accept `aarch64-unknown-linux-gnu` for ARM64 and `x86_64-unknown-linux-gnu` for AMD64. The install recipe selects the target automatically. A build triggered by the install recipe lives under `target/experimental/<linux-target>/release/`.
+
+### Install a downloaded package
+
+If you built and installed with `just linux install`, continue with [Open Finalsight Dev](#3-open-finalsight-dev). Follow the steps below when you have a downloaded `.deb`.
 
 ### 1. Choose the right installer
 

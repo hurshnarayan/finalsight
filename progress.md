@@ -1,6 +1,6 @@
 # lens progress
 
-Updated 2026-12-18.
+Updated 2026-12-19.
 
 ## Current state
 
@@ -25,6 +25,7 @@ Updated 2026-12-18.
 
 ## Verification
 
+- Added `just linux install` for the Ubuntu build, package and install recipe, with `just install` and `just install-ubuntu` retained. A native ARM64 release build and APT reinstall simulation passed in the Ubuntu VM using its installed Rust 1.93.1 and just 1.59.0. Fixture checks covered ARM64 and AMD64 packaging, paths containing spaces, prerequisite errors, and build, packaging and APT failures. All 19 existing recipes retained their commands, parameters, dependencies and aliases. Both installation guides and the printed first-run steps match the workflow. A real system install through this recipe remains unverified.
 - The rebuilt Ubuntu package enables its cursor extension on launch after GNOME discovers it. The extracted ARM64 package enabled the extension on a fresh GNOME Shell 50.1 test session. The cue followed native Wayland motion and the app respected a subsequent explicit extension disable across relaunch. The installer was copied to `/home/harsh/Downloads/finalsight dev/` in the Ubuntu VM.
 - Fixed GNOME cursor cue tracking with the opt-in Finalsight Cursor extension. The ARM64 Ubuntu package passed pointer tracking over a native fullscreen GTK window, focus preservation, click-through, Preview, hide and restore, and extension disable on GNOME Shell 50.1. The Linux app and XWayland tests passed, including the coordinate scaling regression. The AMD64 package built and its contents were checked. AMD64 desktop execution remains pending.
 - Fixed Linux inference setup: Linux builds now load `FINALSIGHT_*` and legacy `LENS_*` values from `.env` beside `config.json` or the executable, so the packaged app uses the same endpoint and model overrides as the macOS `.env` setup instead of falling back to the default OpenAI endpoint. Settings → General has OpenAI and Gemini provider buttons that set the endpoint and model and reload inference; pasting a key no longer guesses the provider. `cargo fmt --all --check` and `cargo test -p finalsight-core config` passed (7 tests); Linux cross-target compilation and live inference on the Ubuntu VM remain unverified.

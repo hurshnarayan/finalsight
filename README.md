@@ -43,7 +43,15 @@ The desktop workflow probes capabilities once per startup or `--check`. In live 
 
 ### Ubuntu GNOME
 
-Install the development package, open Finalsight Dev, and take your first screenshot. [Linux installation guide](linux-installation-readme.md#ubuntu-gnome)
+To build and install from this repository, open Terminal inside Ubuntu, enter the repository folder, and run the command below after completing the build prerequisites.
+
+```sh
+mise exec -- just linux install
+```
+
+It builds the experimental release for your machine, packages Finalsight Dev with its desktop launcher and cursor extension, then installs it through APT. APT asks for your Ubuntu password and confirmation. When installation finishes, the recipe prints the steps for opening the app, configuring answers, taking a screenshot, and using the cursor cue. [Build prerequisites and first-run guide](linux-installation-readme.md#build-and-install-from-this-repository)
+
+Run `mise exec -- just --list` to see recipes grouped by task. Existing build, packaging, run and check commands are also available.
 
 ### niri
 
