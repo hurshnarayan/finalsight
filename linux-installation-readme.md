@@ -1,0 +1,107 @@
+# Install Finalsight on Linux
+
+Use the Ubuntu `.deb` if you run GNOME Wayland. If you use niri, follow the [niri setup](#niri) below. Both are development builds.
+
+## Ubuntu GNOME
+
+### 1. Choose the right installer
+
+At Ubuntu login, select **Ubuntu** for the Wayland session. In Ubuntu’s Terminal, run `dpkg --print-architecture` to see which file to use.
+
+| Terminal output | Filename ends with | Typical machine |
+| --- | --- | --- |
+| `arm64` | `_arm64.deb` | Ubuntu VM on an Apple silicon Mac |
+| `amd64` | `_amd64.deb` | Intel or AMD PC |
+
+Use the `.deb` provided with your build. Published downloads are listed under **Assets** on the release page. [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases)
+
+### 2. Install or update
+
+If Finalsight Dev is already running, quit it from the bar’s menu before installing. If you saved the `.deb` directly in **Downloads**, run this in Ubuntu’s Terminal.
+
+```sh
+sudo apt install --reinstall "$HOME/Downloads/finalsight-dev_0.1.0-dev.1_$(dpkg --print-architecture).deb"
+```
+
+If you’re using the ARM64 installer in the Ubuntu VM’s **Downloads → finalsight dev** folder, run this command.
+
+```sh
+sudo apt install --reinstall "$HOME/Downloads/finalsight dev/finalsight-dev_0.1.0-dev.1_arm64.deb"
+```
+
+If the filename or folder differs, use the exact path to your download and keep the quotes around it. Enter your Ubuntu password if asked. Terminal doesn’t display characters while you type the password. Wait for the command to finish. `--reinstall` also works when the new `.deb` has the same version as the installed copy.
+
+### 3. Open Finalsight Dev
+
+Open Ubuntu’s app menu, search for **Finalsight Dev**, and launch it. The floating bar should appear. If GNOME asks to add keyboard shortcuts, choose **Add**. You can use the bar’s buttons right away and see the shortcuts GNOME assigned under **Settings → Shortcuts**. If GNOME leaves a shortcut unassigned, see [keyboard shortcuts](#keyboard-shortcuts).
+
+### 4. Choose offline or live answers
+
+Open **Settings** from the floating bar and select **General**.
+
+- **Try it offline.** Turn on **Offline mock mode**. You can take screenshots and press **Solve** to see a sample answer without an account.
+- **Use live answers.** Turn off **Offline mock mode**. In **Provider**, choose **OpenAI** or **Gemini**. Copy the API key for that provider and click **Paste key** on the **API key** row. The provider choice sets the endpoint and model.
+
+### 5. Take your first screenshot and solve
+
+1. Open the window you want to capture. Click **Take Screenshot** in the Finalsight bar.
+2. In Ubuntu’s share dialog, select a window or display, then click **Share**. The first screenshot appears as a thumbnail. If you cancel, click **Take Screenshot** again when ready.
+3. Take more screenshots if the content spans several views. Click a thumbnail to review it. You can delete individual shots in Preview.
+4. Click **Solve** when the shots are ready. The answer appears in the tray. Use **Copy** to copy the generated code.
+
+To change the window or display later, open **Settings → General → Capture source** and click **Choose**. Cancelling a source change keeps your existing selection. Screenshots stay in memory, and **Solve** sends them to your provider in live mode.
+
+### Cursor cue
+
+On GNOME 50, Finalsight Dev automatically enables the bundled **Finalsight Cursor** extension on launch when **Settings → Appearance → Cursor cue** is on. If the cue is missing after the first install, sign out of Ubuntu and back in once so GNOME discovers the extension. Then open Finalsight Dev again.
+
+The extension shares the current pointer position with apps on the local session bus. It keeps no history and sends nothing over the network. You can disable **Finalsight Cursor** in GNOME **Extensions**. Finalsight respects that setting on later launches.
+
+### Keyboard shortcuts
+
+**Alt+Shift+X** hides or restores the bar by default. See **Settings → Shortcuts** for your actual bindings. If the bar is hidden or clicks pass through it, open **Finalsight Dev** again from Ubuntu’s app menu to restore the bar and its buttons. [Full shortcut reference](shortcuts.md)
+
+If GNOME leaves an action unassigned, or your version of GNOME does not offer shortcut approval, open **Ubuntu Settings → Keyboard → View and Customize Shortcuts → Custom Shortcuts**. Add a shortcut using the command for that action.
+
+| Suggested shortcut | Command |
+| --- | --- |
+| Ctrl+Shift+Space | `finalsight-dev capture` |
+| Ctrl+Shift+Enter | `finalsight-dev send` |
+| Ctrl+Shift+A | `finalsight-dev copy` |
+| Ctrl+Shift+P | `finalsight-dev preview` |
+| Ctrl+Shift+Backspace | `finalsight-dev drop-last` |
+| Ctrl+Shift+N | `finalsight-dev reset` |
+| Ctrl+Shift+C | `finalsight-dev click-through` |
+| Alt+Shift+X | `finalsight-dev hide` |
+| Ctrl+Alt+H | `finalsight-dev nav-left` |
+| Ctrl+Alt+J | `finalsight-dev nav-down` |
+| Ctrl+Alt+K | `finalsight-dev nav-up` |
+| Ctrl+Alt+L | `finalsight-dev nav-right` |
+| Ctrl+Shift+Q | `finalsight-dev quit` |
+
+### Settings and checks
+
+Updates keep your settings and key in `~/.config/finalsight-dev/`, or in `finalsight-dev/` under `$XDG_CONFIG_HOME` if you set it. To use a custom endpoint or model, set `FINALSIGHT_API_BASE_URL` and `FINALSIGHT_MODEL` in a `.env` file in that folder. Environment variables set before launch take priority. [Configuration reference](README.md#configuration-and-privacy)
+
+If the bar or capture fails to start, open Terminal in the Ubuntu desktop and run the capability check.
+
+```sh
+FINALSIGHT_MOCK=1 finalsight-dev --check
+```
+
+### Portable build on Ubuntu
+
+On an Ubuntu GNOME desktop, install the runtime tools and libraries for the portable executable.
+
+```sh
+sudo apt install ca-certificates libglib2.0-bin xwayland xdg-desktop-portal-gnome \
+  gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good
+```
+
+Put the binary in a writable folder, then run `./finalsight --show` from that folder. Preferences stay beside the executable. For the cursor cue, copy `integrations/gnome-shell/finalsight-cursor@hurshnarayan.github.io` from the source tree to `~/.local/share/gnome-shell/extensions/`. Sign out and back in, enable **Finalsight Cursor** in GNOME **Extensions**, then open Finalsight.
+
+## niri
+
+Use the experimental portable Linux build in a niri session. Install `grim` and make sure GNU `timeout` is available. Put the executable in a writable folder, and add niri shortcuts pointing to that executable. The [niri setup and test guide](docs/development/wayland.md#niri) has the build command and exact shortcut entries.
+
+From the executable’s folder, run `./finalsight --check`. For a first test without an API key, start the app with `FINALSIGHT_MOCK=1 ./finalsight`. The overlay starts hidden. Use your Capture shortcut to take a screenshot, then use your Send shortcut to see a sample answer. Once your provider is configured, launch with `./finalsight` for live answers. [Configuration reference](README.md#configuration-and-privacy)

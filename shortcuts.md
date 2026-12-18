@@ -1,6 +1,6 @@
 # Finalsight keyboard shortcuts
 
-On macOS, Ctrl is Control and the default Hide key uses Option. On Ubuntu GNOME, approve Finalsight’s shortcut request when it appears. **Settings → Shortcuts** shows the combinations GNOME assigned. Older versions of GNOME can use [Ubuntu custom shortcuts](README.md#keyboard-shortcuts).
+On macOS, Ctrl is Control and the default Hide key uses Option. On Ubuntu GNOME, approve Finalsight’s shortcut request when it appears. **Settings → Shortcuts** shows the combinations GNOME assigned. Older versions of GNOME can use [Ubuntu custom shortcuts](linux-installation-readme.md#keyboard-shortcuts).
 
 | Default | Action | Config key |
 | --- | --- | --- |

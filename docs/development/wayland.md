@@ -41,7 +41,7 @@ While the panel stays visible locally, record the **guest display** in OBS using
 
 ## GNOME cursor cue
 
-Use a GNOME 50 Wayland session, a native Wayland test window, and an experimental Finalsight build in mock mode. [Extension setup](../../README.md#cursor-cue)
+Use a GNOME 50 Wayland session, a native Wayland test window, and an experimental Finalsight build in mock mode. [Extension setup](../../linux-installation-readme.md#cursor-cue)
 
 1. Start a fresh GNOME login with the package installed and the extension inactive. Run `finalsight-dev --check`, launch Finalsight Dev, and run `--check` again. Confirm that the first check leaves the extension inactive and the second reports pointer tracking availability.
 2. Open Finalsight over the test window. Move the pointer across the bar, then move it horizontally and vertically over the native Wayland window. The cue should follow throughout and clicks should reach the test window.

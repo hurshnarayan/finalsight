@@ -40,7 +40,7 @@ package-wayland target binary:
     stage=$(mktemp -d) && trap 'rm -r -- "$stage"' 0 && \
     mkdir -p dist "$stage/$package/docs/development" && \
     install -m 755 "$2" "$stage/$package/$binary_name" && \
-    cp README.md shortcuts.md RELEASE_NOTES.md config.schema.json system_prompt.txt .env.example "$stage/$package/" && \
+    cp README.md linux-installation-readme.md shortcuts.md RELEASE_NOTES.md config.schema.json system_prompt.txt .env.example "$stage/$package/" && \
     cp docs/development/wayland.md "$stage/$package/docs/development/" && \
     tar -C "$stage" -czf "dist/$package.tar.gz" "$package"
 
