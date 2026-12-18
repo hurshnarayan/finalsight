@@ -2583,7 +2583,16 @@ fn wrap_code_line(raw: &str, max_cols: usize) -> Vec<String> {
 fn split_inline_section_heading(line: &str) -> Option<(&'static str, &str)> {
     let trimmed = line.trim();
     let unbold = trimmed.trim_start_matches("**");
-    for label in ["Approach", "Complexity Analysis", "Complexity"] {
+    for label in [
+        "Diagnosis",
+        "Need more info",
+        "Template",
+        "Approach",
+        "Complexity Analysis",
+        "Complexity",
+        "Solution",
+        "Missing information",
+    ] {
         if let Some(rest) = unbold.strip_prefix(label) {
             let clean_rest = rest
                 .trim_start_matches("**")
@@ -2708,6 +2717,8 @@ fn shape_markdown_into(
 
         if let Some((heading, rest)) = split_inline_section_heading(line) {
             line_kinds.push(LineKind::Heading);
+            let rest_trim = rest.trim();
+            let inline_ticks = rest_trim.bytes().take_while(|&b| b == b'`').count();
             if rest.is_empty() {
                 let mut text_line = format!("{heading}:");
                 if has_newline {
@@ -2715,6 +2726,25 @@ fn shape_markdown_into(
                 }
                 spans.push((text_line, heading_attr.clone()));
                 need_heading_gap = has_newline;
+            } else if inline_ticks >= 3 {
+                spans.push((format!("{heading}:\n\n"), heading_attr.clone()));
+                line_kinds.push(LineKind::Prose);
+                line_kinds.push(LineKind::Prose);
+                fence = Some(inline_ticks);
+                code_line_no = 0;
+                need_heading_gap = false;
+                let lang = rest_trim[inline_ticks..].trim();
+                let header = if lang.is_empty() {
+                    "code".to_string()
+                } else {
+                    lang.to_ascii_lowercase()
+                };
+                line_kinds.push(LineKind::CodeHeader);
+                let mut text_line = header;
+                if has_newline {
+                    text_line.push('\n');
+                }
+                spans.push((text_line, muted_attr.clone()));
             } else {
                 spans.push((format!("{heading}:\n\n"), heading_attr.clone()));
                 line_kinds.push(LineKind::Prose);
@@ -3188,6 +3218,22 @@ mod tests {
         assert_eq!(
             split_inline_section_heading("**Approach:** Use binary search"),
             Some(("Approach", "Use binary search"))
+        );
+
+        let mut inline_fence_renderer =
+            PanelRenderer::new(14.0, 0.85).expect("inline fence renderer");
+        inline_fence_renderer
+            .relayout_text("Solution: ```cpp\nint solve() {\n  return 1;\n}\n```\n");
+        assert!(inline_fence_renderer
+            .line_kinds
+            .contains(&LineKind::CodeHeader));
+        assert!(
+            inline_fence_renderer
+                .line_kinds
+                .iter()
+                .filter(|&&k| k == LineKind::Code)
+                .count()
+                == 3
         );
 
         let short_layout = float_renderer.measure_floating_layout(
