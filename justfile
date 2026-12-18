@@ -24,6 +24,34 @@ build:
 build-experimental:
     cargo build --locked --release --workspace --no-default-features --features lens/experimental --target-dir target/experimental
 
+# Package an unsigned -dev release archive and SHA256SUMS.txt under dist/.
+package-dev:
+    cargo build --locked --release --workspace --no-default-features --target-dir target
+    @ver=$(target/release/lens --version | awk '{print $2}') && \
+        case "$ver" in \
+            *-dev*) ;; \
+            *) echo "Refusing package-dev on non-dev version $ver" >&2; exit 1 ;; \
+        esac && \
+        os=$(uname -s) && arch=$(uname -m) && \
+        case "${os}:${arch}" in \
+            Darwin:arm64) target="aarch64-apple-darwin" ;; \
+            Darwin:x86_64) target="x86_64-apple-darwin" ;; \
+            Linux:x86_64) target="x86_64-unknown-linux-gnu" ;; \
+            Linux:aarch64) target="aarch64-unknown-linux-gnu" ;; \
+            *) target="$(echo "$os-$arch" | tr '[:upper:]' '[:lower:]')" ;; \
+        esac && \
+        pkg="lens-${ver}-${target}" && \
+        stage="dist/${pkg}" && \
+        rm -rf "$stage" "dist/${pkg}.tar.gz" "dist/${pkg}.zip" && \
+        mkdir -p "$stage" && \
+        cp target/release/lens "$stage/lens" && \
+        cp README.md shortcuts.md RELEASE_NOTES.md system_prompt.txt .env.example "$stage/" && \
+        tar -C dist -czf "dist/${pkg}.tar.gz" "$pkg" && \
+        (cd dist && zip -r -q "${pkg}.zip" "$pkg") && \
+        rm -rf "$stage" && \
+        (cd dist && shasum -a 256 "${pkg}.tar.gz" "${pkg}.zip" > SHA256SUMS.txt) && \
+        echo "Packaged dist/${pkg}.tar.gz, dist/${pkg}.zip, and dist/SHA256SUMS.txt"
+
 # Inspect the compiled channel and version of a locally built executable for stable release.
 [positional-arguments]
 verify-stable artifact="target/release/lens":
