@@ -8,30 +8,39 @@ mise exec -- just run --check
 
 lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. On macOS, it buffers captures in memory and streams a response to a scrollable panel. Experimental Wayland follows macOS, and the X11 crates are placeholders. Full desktop acceptance is pending.
 
-## Fast install (Homebrew or direct download — no `git clone`)
+## Fast install (Homebrew tap, direct `.deb`/binary, `git pull` + `mise`, or The LLM way)
 
-Install via Homebrew on Apple Silicon Macs:
-
-```sh
-brew trust hurshnarayan/tap
-brew install hurshnarayan/tap/finalsight-dev
-lens --check && lens
-```
-
-Or download and unpack the tarball directly from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
-
-```sh
-curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.3/lens-0.1.0-dev.3-aarch64-apple-darwin.tar.gz | tar -xz
-cd lens-0.1.0-dev.3-aarch64-apple-darwin
-./lens --check && ./lens
-```
+- **macOS Apple Silicon (Homebrew Tap — no `git pull` or Rust needed):**
+  ```sh
+  brew trust hurshnarayan/tap
+  brew install hurshnarayan/tap/finalsight-dev
+  lens --check && lens
+  ```
+- **macOS Apple Silicon (direct tarball from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases/tag/v0.1.0-dev.3)):**
+  ```sh
+  curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.3/lens-0.1.0-dev.3-aarch64-apple-darwin.tar.gz | tar -xz
+  cd lens-0.1.0-dev.3-aarch64-apple-darwin
+  ./lens --check && ./lens
+  ```
+- **Ubuntu Linux (`apt` one-liner via `v0.1.0-dev.6` prebuilt `.deb`, see branch `experiment/wayland-port`):**
+  *(Direct `apt` installs the GitHub `.deb` directly; a hosted APT repository is pending per `RELEASE_POLICY.md`.)*
+  ```sh
+  curl -fLO "https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.6/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+  sudo apt install --reinstall "./finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+  ```
+- **From Git source (`git clone` / `git pull` + `mise`):**
+  ```sh
+  git clone --branch feature/cursor-cue https://github.com/hurshnarayan/finalsight.git && cd finalsight
+  # (Or to update an existing clone: git pull origin feature/cursor-cue)
+  mise install && mise exec -- just run
+  ```
 
 ## The LLM way (let an AI agent set it up for you)
 
 If you don't want to touch Terminal flags yourself, paste this into Claude Code, Antigravity, Cursor, or Codex on the machine where you want Finalsight running:
 
 ```text
-Go to https://github.com/hurshnarayan/finalsight/releases, download the latest development pre-release for this OS (macOS Apple Silicon binary on Mac, or Linux release on Ubuntu/Fedora), verify the checksum, set up .env / API key or mock mode if I give you one, run `--check` to verify permissions or extensions, and launch it for me.
+Go to https://github.com/hurshnarayan/finalsight/releases, install the latest development pre-release for this OS (use `brew trust hurshnarayan/tap && brew install hurshnarayan/tap/finalsight-dev` on Apple Silicon macOS, or the `v0.1.0-dev.6` `.deb` via `sudo apt install` on Ubuntu), verify checksums, set up .env / API key or mock mode if I give you one, run `--check` to verify permissions or extensions, and launch it for me.
 ```
 
 ## macOS
