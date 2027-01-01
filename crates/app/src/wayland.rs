@@ -341,6 +341,10 @@ impl CaptureSession {
     }
 }
 
+/// Active desktop compositor/session selected at runtime:
+/// - `GnomeWayland` (Ubuntu/Fedora GNOME 46–50): Layer 1 + Layer 2 via extension, plus optional Layer 3.
+/// - `GnomeX11`: Layer 1 auto-hide via extension only (Layers 2 & 3 disabled on X11).
+/// - `Niri`: wlr-layer-shell (`namespace = "lens"`) with niri's screen-capture rule.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum DesktopSession {
     GnomeWayland,
