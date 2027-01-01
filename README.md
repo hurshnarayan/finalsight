@@ -51,6 +51,8 @@ mise exec -- just linux install
 
 It builds the experimental release for your machine, packages Finalsight Dev with its desktop launcher and cursor extension, then installs it through APT. APT asks for your Ubuntu password and confirmation. When installation finishes, the recipe prints the steps for opening the app, configuring answers, taking a screenshot, and using the cursor cue. [Build prerequisites and first-run guide](linux-installation-readme.md#build-and-install-from-this-repository)
 
+To build and launch the Linux app directly from source, run `mise exec -- just linux run` inside your Linux desktop session. Use `mise exec -- just linux run --check` to check desktop capabilities. The source build keeps its settings beside its executable. [Running from source](linux-installation-readme.md#run-from-this-repository)
+
 Run `mise exec -- just --list` to see recipes grouped by task. Existing build, packaging, run and check commands are also available.
 
 ### niri

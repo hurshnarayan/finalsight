@@ -9,13 +9,45 @@ default:
 setup:
     mise install rust bun just
 
-# Build and install on Ubuntu with `just linux install`.
+# Use `just linux install` on Ubuntu or `just linux run [args...]` on Linux.
 [group('Linux')]
 [positional-arguments]
-linux action:
-    @case "$1" in \
-        install) just install-ubuntu ;; \
-        *) echo 'Use just linux install to build and install Finalsight Dev on Ubuntu.' >&2; exit 1 ;; \
+linux action *args:
+    #!/bin/sh
+    set -eu
+    action="$1"
+    shift
+    case "$action" in
+        install)
+            if [ "$#" != 0 ]; then
+                echo 'Use just linux install without extra arguments.' >&2
+                exit 1
+            fi
+            exec just install-ubuntu
+            ;;
+        run)
+            if [ "$(uname -s)" != Linux ]; then
+                echo 'Run just linux run inside your Linux desktop session.' >&2
+                exit 1
+            fi
+            if [ "$#" = 0 ]; then
+                echo 'Building and opening Finalsight from source.'
+                echo 'This copy keeps its settings beside the executable in target/experimental/.'
+                case "${XDG_CURRENT_DESKTOP:-}" in
+                    *GNOME*|*gnome*)
+                        echo 'On GNOME 50, the cursor cue uses the Finalsight Cursor extension.'
+                        echo 'After the first package install, sign out and back in once if the cue is missing.'
+                        echo 'For this source run, enable Finalsight Cursor in Extensions and Cursor cue in Settings > Appearance.'
+                        echo 'See linux-installation-readme.md for the extension setup.'
+                        ;;
+                esac
+            fi
+            exec cargo run --locked --release --no-default-features --features finalsight/experimental --target-dir target/experimental -p finalsight -- "$@"
+            ;;
+        *)
+            echo 'Use just linux install to install on Ubuntu, or just linux run [args...] to launch from source.' >&2
+            exit 1
+            ;;
     esac
 
 # Build and install Finalsight Dev on this Ubuntu machine, then print first-run steps.
@@ -97,8 +129,8 @@ test:
 build:
     cargo build --locked --release --workspace --no-default-features --target-dir target
     @identity=$(target/release/finalsight --version) && case "$identity" in \
-        'finalsight '*-dev*' (stable)') echo "Built development binary: $identity" ;; \
-        *) just verify-stable ;; \
+        'finalsight '*-dev*) echo "Built development binary: $identity" ;; \
+        *) just verify-stable target/release/finalsight ;; \
     esac
 
 # Build the experimental release binary, including the Linux backends.
@@ -133,22 +165,18 @@ package-wayland target binary:
 package-ubuntu target binary:
     sh scripts/package-ubuntu.sh "$1" "$2"
 
-# Inspect the compiled channel of a locally built executable.
+# Inspect the compiled channel, version, and identity of a locally built stable executable.
 [group('Checks')]
 [positional-arguments]
 verify-stable artifact="target/release/finalsight":
-    @lens_identity=$("$1" --version) && case "$lens_identity" in \
-        'finalsight '*-dev*) echo "Stable verification rejected dev version: $lens_identity" >&2; exit 1 ;; \
-        'finalsight '*" (stable)") echo "Verified $lens_identity" ;; \
-        *) echo "Stable verification rejected $lens_identity" >&2; exit 1 ;; \
-    esac
+    bash scripts/verify_stable_release.sh "$1"
 
 # Build both channels and verify their identities.
 [group('Checks')]
 smoke: build build-experimental
     @identity=$(target/release/finalsight --version) && case "$identity" in \
         'finalsight '*-dev*) if just verify-stable target/release/finalsight; then echo 'Stable verification accepted a development binary' >&2; exit 1; fi ;; \
-        *) just verify-stable ;; \
+        *) just verify-stable target/release/finalsight ;; \
     esac
     @lens_identity=$(target/experimental/release/finalsight --version) && case "$lens_identity" in \
         'finalsight '*" (experimental)") echo "Verified $lens_identity" ;; \

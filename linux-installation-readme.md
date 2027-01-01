@@ -35,6 +35,26 @@ When the command finishes, continue with [Open Finalsight Dev](#3-open-finalsigh
 
 To update later, obtain the source version you want to install, quit Finalsight Dev, and run `mise exec -- just linux install` again. It reinstalls the package even when the version number is unchanged. It keeps your preferences and API key in their existing configuration folder.
 
+### Run from this repository
+
+After setting up the build tools above, open Terminal in the repository folder inside your Linux desktop session and run the command below.
+
+```sh
+mise exec -- just linux run
+```
+
+It builds the experimental Linux release and launches it. The first build can take a while. On GNOME the bar opens when the app starts. On niri, use your configured shortcuts to capture and show the overlay.
+
+You can pass app commands and flags after `run`. For example, this command checks the desktop capabilities and exits.
+
+```sh
+mise exec -- just linux run --check
+```
+
+This source build uses its own `config.json` and API key beside the executable under `target/experimental/`. Configure its provider and key, or enable offline mock mode, when you first open it. On GNOME, the recipe prints a cursor setup reminder before launching. Source runs need **Finalsight Cursor** enabled in GNOME **Extensions** and **Cursor cue** turned on in **Settings → Appearance**. [Source extension setup](#portable-build-on-ubuntu)
+
+To open the copy installed by `just linux install`, use **Finalsight Dev** in Ubuntu's app menu. The install recipe prints the first-run steps, including when to sign out and back in for GNOME to discover the extension.
+
 ### Recipe reference
 
 Run these commands from the repository folder. `just linux install` builds and installs the Ubuntu app. The earlier `just install` and `just install-ubuntu` commands also work.
@@ -43,6 +63,8 @@ Run these commands from the repository folder. `just linux install` builds and i
 | --- | --- |
 | `mise exec -- just --list` | Show recipes grouped by task |
 | `mise exec -- just linux install` | Build, package and install Finalsight Dev on Ubuntu, then print next steps |
+| `mise exec -- just linux run` | Build and launch the experimental Linux app from source |
+| `mise exec -- just linux run --check` | Build and check the Linux desktop capabilities, then exit |
 | `mise exec -- just build-experimental` | Build the experimental executable in `target/experimental/release/` |
 | `mise exec -- just package-ubuntu <linux-target> <path-to-binary>` | Create a `.deb` from an existing Linux executable |
 | `mise exec -- just package-wayland <linux-target> <path-to-binary>` | Create a portable archive from an existing Linux executable |
@@ -123,6 +145,9 @@ If GNOME leaves an action unassigned, or your version of GNOME does not offer sh
 | Ctrl+Shift+Backspace | `finalsight-dev drop-last` |
 | Ctrl+Shift+N | `finalsight-dev reset` |
 | Ctrl+Shift+C | `finalsight-dev click-through` |
+| Ctrl+Shift+O | `finalsight-dev opacity-toggle` |
+| Ctrl+Shift+Minus | `finalsight-dev opacity-dec` |
+| Ctrl+Shift+Equal | `finalsight-dev opacity-inc` |
 | Alt+Shift+X | `finalsight-dev hide` |
 | Ctrl+Alt+H | `finalsight-dev nav-left` |
 | Ctrl+Alt+J | `finalsight-dev nav-down` |
