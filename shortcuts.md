@@ -95,3 +95,29 @@ Edit the `hotkeys` section of `config.json` beside the `lens` executable (for de
 - Supported keys: `Space`, `Enter` (`Return`), `Backspace`, `Delete`, `Tab`, `Escape` (`Esc`), `Left`, `Right`, `Down`, `Up`, `Minus` (`-`), `Equal` (`=` / `Plus`), `LeftBracket` (`[`), `RightBracket` (`]`), `A`-`Z`, and `0`-`9`.
 - Shortcuts are registered exclusively on macOS. If another app or an already-running `lens` process holds a shortcut, startup reports `macOS status -9878` for that shortcut; quit the other instance or change the key in `config.json`.
 - Key remapping tools (such as Karabiner-Elements) can intercept physical `Control+Shift` combinations before macOS delivers them. If a default shortcut does not fire from your keyboard, rebind it in `config.json` to an unused combination such as `Cmd+Alt+...` or `Ctrl+Alt+...`.
+
+## Linux (`experiment/wayland-port` / `finalsight-dev`)
+
+The Linux port on branch `experiment/wayland-port` (`finalsight` / `finalsight-dev`) shares the same shortcuts, using `Alt` where macOS uses `Option`, plus `Ctrl+Shift+V` for GNOME stealth peek:
+
+| Default | Action | Control socket / CLI command | Config key |
+| --- | --- | --- | --- |
+| `Ctrl+Shift+Space` | Capture screenshot | `capture` | `hotkeys.capture` |
+| `Ctrl+Shift+Enter` | Send manually | `send` | `hotkeys.send` |
+| `Ctrl+Shift+P` | Toggle screenshot preview | `preview` | `hotkeys.preview` |
+| `Ctrl+Shift+Backspace` | Drop last shot | `drop-last` | `hotkeys.dropLast` |
+| `Ctrl+Shift+N` | Reset session | `reset` | `hotkeys.newSession` |
+| `Shift+Alt+X` | Hide / show immediately | `hide` (also `show`, `dismiss`) | `hotkeys.hide` |
+| `Ctrl+Shift+C` | Toggle scroll / click-through | `click-through` | `hotkeys.toggleClickThrough` |
+| `Ctrl+Shift+O` | Toggle 10% transparent mode | `opacity-toggle` | `hotkeys.toggleOpacity` |
+| `Ctrl+Shift+Minus` | Decrease opacity by 5% | `opacity-dec` | `hotkeys.opacityDec` |
+| `Ctrl+Shift+Equal` | Increase opacity by 5% | `opacity-inc` | `hotkeys.opacityInc` |
+| `Ctrl+Shift+V` | Peek for 5 s during GNOME monitor share | `peek` | `hotkeys.peek` |
+| `Ctrl+Shift+A` | Copy code | `copy` | `hotkeys.copy` |
+| `Ctrl+Alt+H` / `J` / `K` / `L` | Vim navigation / scroll | `nav-left` / `nav-down` / `nav-up` / `nav-right` | `hotkeys.vim*` |
+| `Ctrl+Shift+Q` | Quit | `quit` | `hotkeys.quit` |
+
+Extra socket/CLI commands on Linux (`finalsight-dev <command>`): `cancel`, `settings`, `scroll-up`, `scroll-down`, `preview-prev`, `preview-next`, `preview-delete`, `set-key`, `clear-key`.
+
+- **GNOME Wayland & X11:** `finalsight-dev` requests bindings through the GNOME GlobalShortcuts portal (active bindings appear in **Settings → Shortcuts**). On older GNOME versions without the portal, bind Ubuntu/Fedora Custom Shortcuts to `finalsight-dev <command>`. On GNOME, **Auto-hide on share** (`Layer 1`, ON by default) hides the bar and cursor cue when a monitor share starts, and `Ctrl+Shift+V` (`peek`) reveals them for `5 s`.
+- **niri Wayland:** Bind keys in `~/.config/niri/config.kdl` using `spawn "/path/to/finalsight" "<command>";`.
