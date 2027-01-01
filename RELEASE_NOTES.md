@@ -1,8 +1,20 @@
 # Release notes
 
+## [Unreleased]
+
+- **Full-page capture in fullscreen macOS browsers:** Capturing while your browser is in fullscreen now selects the main webpage window instead of clipping only the top navigation bar or a small helper strip.
+- **Sharper code screenshot reading:** Standard-resolution screenshots stay at native crispness (`2048 px` max edge, quality `92`) with stricter starter identifier copying so exact platform function names stay accurate.
+- **Bottom-right pointer indicator:** The pointer status indicator sits cleanly below and to the right of your cursor, adjusts for macOS cursor sizes, and flips near screen edges.
+- **True transparent glass, quick shortcuts & Reset defaults:** Glass opacity now dials smoothly from `5%` to `100%` across every overlay panel while keeping text crisp. Use `Ctrl+Shift+O` (or **Transparent mode** in **Settings → Appearance**) to flip `10%` stealth transparency, `Ctrl+Shift+Minus` / `Ctrl+Shift+Equal` to adjust by `5%`, or click **Reset defaults** in **Settings → Appearance** to restore `14px` font, `82%` opacity, and cues.
+- **Source run and Ubuntu installer:** `just linux run` builds and opens the experimental Linux app from source, alongside `just linux install` for Ubuntu `.deb` packaging.
+
+## Development previews (Finalsight Dev)
+
 Public development previews are available on [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases). Stable packages are pending desktop acceptance.
 
 On Ubuntu, run `mise exec -- just linux install` from a configured source checkout to build and install Finalsight Dev. The command prints what to do next after installation. [Source installation guide](linux-installation-readme.md#build-and-install-from-this-repository)
+
+Use `mise exec -- just linux run` inside your Linux desktop to build and open the app from source. Add `--check` to check desktop capabilities. The source build keeps its own settings beside the executable.
 
 The experimental Linux build runs in a niri session. It captures screenshots in memory and displays streamed answers in a panel intended to leave browser focus intact. Fullscreen focus and recording exclusion still need Linux desktop verification. [Wayland test instructions](docs/development/wayland.md)
 

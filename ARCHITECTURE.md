@@ -1,4 +1,4 @@
-- `crates/core` owns JSON config, shared errors, and frame encoding. Resize in memory with Lanczos to at most 1568 px on the long edge. Encode JPEG at quality 80.
+- `crates/core` owns JSON config, shared errors, and frame encoding. Resize in memory with Lanczos to at most 2048 px on the long edge. Encode JPEG at quality 92.
 - `core::traits` defines synchronous capture and overlay contracts and shares `MonitorId`, `Rect`, and `RgbaImage` across backends.
 - `core::shots` keeps up to 10 shots in capture order. It handles byte dedupe, FIFO eviction, drop and reset actions, and the 700 ms debounce.
 - `core::inference` owns the Tokio worker, editable prompt, SSE and mock streams, cancellation, 30 s timeout, token counts, latency, and C++ extraction.
@@ -43,7 +43,7 @@ Release the source image after encoding. Keep at most ten compressed shots and a
 
 ## Build channels
 
-Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both report their compiled channel via `--version`. `just verify-stable` checks the executable intended for stable packaging. Future bundles must use distinct identities and preferences. `Cargo.toml` holds the application version for both tracks.
+Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both read their compiled version (`env!("CARGO_PKG_VERSION")`) from `Cargo.toml`, reporting `finalsight <version> (<channel>)` via `--version` (`stable`, `dev`, or `experimental`) and showing `Version <version>` in Settings. Unreleased, dev, and experimental builds/releases use `-dev` (`vx.x.x-dev` / `vx.x.x-dev.N`), while approved stable releases use bare `vx.x.x` only. `just verify-stable` runs [scripts/verify_stable_release.sh](scripts/verify_stable_release.sh) and rejects `-dev`, `(dev)`, and `(experimental)` builds. Future bundles must use distinct identities and preferences.
 
 ## Trait contracts
 

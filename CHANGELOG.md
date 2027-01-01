@@ -4,6 +4,8 @@
 
 ### Added
 
+- Added compile-time release channel detection (`crates/core/src/build_info.rs`), `scripts/verify_stable_release.sh` under `just verify-stable` rejecting `-dev`, `(dev)`, and `(experimental)` builds, and Dedub-aligned release recommendation, `CHANGELOG.md` vs. `RELEASE_NOTES.md` `[Unreleased]`, and What's New rules across [RELEASE_POLICY.md](RELEASE_POLICY.md), [RELEASE_NOTES.md](RELEASE_NOTES.md), and [AGENTS.md](AGENTS.md).
+- Added `just linux run` to build and launch the experimental Linux app from source, with app arguments such as `--check` forwarded.
 - Added `just linux install` for building and installing the Ubuntu development package from source, with grouped recipe listings and printed first-run instructions.
 - Added an experimental niri backend with a nonactivating Wayland overlay, in-memory capture, manual send, preview, scrolling, and clipboard copy.
 - Added an experimental Ubuntu GNOME Wayland backend with a keyboard-controlled XWayland overlay and in-memory ScreenCast portal capture.
@@ -24,6 +26,8 @@
 
 ### Changed
 
+- Updated `CursorCueRenderer` and `cursor_cue_offset` to place a rounded, `mouseDriverCursorSize`-scaled (`1.0x`–`4.0x`) triangle cue at bottom-right of pointer with edge flipping (`clamp_cue_top_left`) on macOS and aligned GNOME cue offset; fixed `MacCapture::grab_frame` (`select_foreground_region`) to skip `< 120x120` toolbar/helper strips so fullscreen browsers capture full page content; raised JPEG bounds to `2048 px` / quality `92`; enabled `"detail": "high"`, `"temperature": 0.1`, and `CRITICAL IDENTIFIER RULE` prompt/template rules; and wired `SetProviderOpenAi`/`SetProviderGemini` inside `crates/app/src/macos.rs`.
+- Fixed glass opacity (`5%–100%` in `5%` steps) across the floating bar, answer tray, toasts, thumbnails, loading box, Settings shell/content panel, Morph Menu, and notch shell; added `Ctrl+Shift+O` (`opacity-toggle`), `Ctrl+Shift+Minus` (`opacity-dec`), and `Ctrl+Shift+Equal` (`opacity-inc`) across macOS hotkeys, GNOME portal shortcuts, and Wayland IPC commands; and added the **Transparent mode** switch (`10%`) and **Reset defaults** button in **Settings → Appearance**, plus [shortcuts.md](shortcuts.md) and [linux-installation-readme.md](linux-installation-readme.md) documentation.
 - The Ubuntu app enables its bundled Finalsight Cursor extension when the cue is on, so it keeps tracking across native Wayland apps.
 - GNOME opens the floating bar before screen-sharing permission. The first screenshot or Capture source in Settings opens the system picker.
 - Added GNOME portal shortcuts with actual key combinations in Settings. Hide clears Preview, Settings and the menu, then restores the solver on the next press. The cursor cue follows the pointer while the solver or Preview is visible.
