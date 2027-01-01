@@ -17,7 +17,7 @@ test:
 build:
     cargo build --locked --release --workspace --no-default-features --target-dir target
     @lens_identity=$(target/release/lens --version) && case "$lens_identity" in \
-        'lens '*-dev*' (stable)') echo "Built dev release candidate: $lens_identity (run 'just verify-stable' after removing '-dev' for stable release)" ;; \
+        'lens '*-dev*) echo "Built dev release candidate: $lens_identity (run 'just verify-stable' after removing '-dev' for stable release)" ;; \
         *) just verify-stable target/release/lens ;; \
     esac
 
@@ -52,18 +52,14 @@ package-dev:
         (cd dist && shasum -a 256 "${pkg}.tar.gz" "${pkg}.zip" > SHA256SUMS.txt) && \
         echo "Packaged dist/${pkg}.tar.gz, dist/${pkg}.zip, and dist/SHA256SUMS.txt"
 
-# Inspect the compiled channel and version of a locally built executable for stable release.
+# Inspect the compiled channel, version, and binary isolation of a stable build.
 [positional-arguments]
 verify-stable artifact="target/release/lens":
-    @lens_identity=$("$1" --version) && case "$lens_identity" in \
-        'lens '*-dev*) echo "Stable verification rejected dev version: $lens_identity" >&2; exit 1 ;; \
-        'lens '*" (stable)") echo "Verified $lens_identity" ;; \
-        *) echo "Stable verification rejected $lens_identity" >&2; exit 1 ;; \
-    esac
+    bash scripts/verify_stable_release.sh "$1"
 
 smoke: build build-experimental
     @lens_identity=$(target/release/lens --version) && case "$lens_identity" in \
-        'lens '*-dev*' (stable)') if just verify-stable target/release/lens; then echo 'Stable verification accepted a -dev build' >&2; exit 1; fi ;; \
+        'lens '*-dev*) if just verify-stable target/release/lens; then echo 'Stable verification accepted a -dev build' >&2; exit 1; fi ;; \
         *) just verify-stable target/release/lens ;; \
     esac
     @lens_identity=$(target/experimental/release/lens --version) && case "$lens_identity" in \

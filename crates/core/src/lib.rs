@@ -1,5 +1,6 @@
 //! Shared contracts and application logic for lens.
 
+mod build_info;
 mod config;
 mod frame;
 mod hud;
@@ -14,6 +15,7 @@ mod swirl;
 mod theme;
 mod traits;
 
+pub use build_info::{CHANNEL, IS_DEV_BUILD, IS_EXPERIMENTAL, VERSION};
 pub use config::{Config, Hotkeys};
 pub use frame::encode_shot;
 pub use hud::{

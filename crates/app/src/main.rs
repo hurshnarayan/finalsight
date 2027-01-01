@@ -8,12 +8,7 @@ mod macos;
 fn main() -> ExitCode {
     let arg = std::env::args_os().nth(1);
     if arg.as_deref().is_some_and(|arg| arg == "--version") {
-        let channel = if cfg!(feature = "experimental") {
-            "experimental"
-        } else {
-            "stable"
-        };
-        println!("lens {} ({channel})", env!("CARGO_PKG_VERSION"));
+        println!("lens {} ({})", lens_core::VERSION, lens_core::CHANNEL);
         return ExitCode::SUCCESS;
     }
 

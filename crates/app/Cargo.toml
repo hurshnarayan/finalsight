@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-experimental = []
+experimental = ["lens-core/experimental"]
 
 [dependencies]
 lens-core = { path = "../core" }
