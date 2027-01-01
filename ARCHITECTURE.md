@@ -63,12 +63,13 @@ One worker receives capture events, grabs a frame, and encodes the JPEG before p
 
 ## Wayland
 
-This is the second implementation target. The `experimental` feature enables it, and the runtime probes the compositor protocols and portals. `grim` writes the capture to stdout. The Screenshot portal returns a URI. A file-backed screenshot conflicts with in-memory capture, so the probe reports that capability as degraded.
+This branch builds the primary macOS app; Linux support lives on branch `experiment/wayland-port` (`finalsight-dev`), using two desktop modes without ever taking keyboard focus away from your browser or editor:
 
-- The layer-shell `overlay` layer places the panel above normal surfaces. Top and right anchors position it in the corner. An exclusive zone of zero keeps the underlying layout intact. Keyboard interactivity `none` leaves keyboard focus with the browser.
-- The panel assigns an empty input region for click-through. A null region accepts pointer input across the surface.
-- GNOME has no layer-shell. Its floating-window fallback depends on what the compositor allows above fullscreen while preserving focus. The runtime check reports that limitation.
-- The compositor captures the displayed output, including the visible panel. Layer-shell controls placement and input, with no client-side exclusion from a full-output recording. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
+- **niri Wayland:** Uses `wlr-layer-shell` (`namespace = "lens"`), `grim` in-memory screenshots, click-through input control, and niri’s `block-out-from "screen-capture" kind="hide"` rule so the overlay stays visible to you and invisible in recordings.
+- **Ubuntu & Fedora GNOME (Wayland GNOME 46–50 and GNOME X11 fallback):** Normal Ubuntu and Fedora do not ship an OS "hide from recorder" switch, so Finalsight pairs focusless `override_redirect` X11/XWayland windows (`InputHint = false`, in-bar alerts instead of desktop popups) with our bundled GNOME extension (`shell-version` `46`–`50`) in three layers:
+  - **Layer 1 (Wayland & X11):** Auto-hides both bar and cursor dot whenever a full-monitor or uncertain screen share starts, leaves single-window shares visible, and lets you peek for 5 seconds via `Ctrl+Shift+V`.
+  - **Layer 2 (Wayland only):** Excludes the overlay and cursor dot from `Print Screen` screenshots and area captures without flickering.
+  - **Layer 3 (optional patched Mutter only):** If you manually install patched Mutter (`org.gnome.Mutter.CaptureExclusion`) on Ubuntu, Finalsight stays visible on screen while invisible in recordings. Stock Ubuntu and Fedora run Layers 1 + 2 instead; GNOME X11 runs Layer 1 only and reports X11 honestly in `--check` and **Settings → Privacy**. [Wayland image capture protocol](https://wayland.app/protocols/ext-image-copy-capture-v1)
 
 ## X11
 
