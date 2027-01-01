@@ -5,7 +5,7 @@ edition.workspace = true
 rust-version.workspace = true
 
 [features]
-experimental = ["dep:finalsight-capture-wayland", "dep:finalsight-overlay-layer-shell", "dep:finalsight-overlay-x11", "dep:serde_json"]
+experimental = ["finalsight-core/experimental", "dep:finalsight-capture-wayland", "dep:finalsight-overlay-layer-shell", "dep:finalsight-overlay-x11", "dep:serde_json"]
 
 [dependencies]
 finalsight-core = { path = "../core" }

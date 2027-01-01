@@ -13,12 +13,11 @@ fn main() -> ExitCode {
     let arg = std::env::args_os().nth(1);
     let arg = arg.as_deref();
     if arg == Some(OsStr::new("--version")) {
-        let channel = if cfg!(feature = "experimental") {
-            "experimental"
-        } else {
-            "stable"
-        };
-        println!("finalsight {} ({channel})", env!("CARGO_PKG_VERSION"));
+        println!(
+            "finalsight {} ({})",
+            finalsight_core::VERSION,
+            finalsight_core::CHANNEL
+        );
         return ExitCode::SUCCESS;
     }
 
