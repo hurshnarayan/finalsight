@@ -8,6 +8,33 @@ mise exec -- just run --check
 
 finalsight is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. It buffers captures in memory and streams a response to a scrollable panel. The experimental Linux build supports a GNOME Wayland path and a niri path. Linux desktop acceptance is pending.
 
+## Fast install (no `git pull`)
+
+You don't need to `git pull` inside an existing clone to install or try a release from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
+
+- **When a release attaches a `.deb` asset (one-command `apt`, no Rust needed):**
+  ```sh
+  curl -fLO https://github.com/hurshnarayan/finalsight/releases/download/<tag>/finalsight-dev_<ver>_$(dpkg --print-architecture).deb
+  sudo apt install ./finalsight-dev_<ver>_$(dpkg --print-architecture).deb
+  ```
+- **From a GitHub source release tarball (`v0.1.0-dev.2`, Ubuntu / Fedora / niri):**
+  ```sh
+  curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.2/finalsight-0.1.0-dev.2-linux-source.tar.gz | tar -xz
+  cd finalsight-0.1.0-dev.2-linux-source
+  mise exec -- just linux install   # Ubuntu (builds .deb, runs apt install, enables GNOME extension)
+  # or on Fedora / niri: mise exec -- just linux run
+  ```
+
+*(Prebuilt `.deb` packages require building on Linux or Linux CI, so source-only tags like `v0.1.0-dev.2` use the source archive above; on macOS, download the prebuilt `lens-*.tar.gz` binary archive directly without compiling.)*
+
+## The LLM way (let an AI agent set it up for you)
+
+If you're setting up a fresh Ubuntu, Fedora, `niri`, or Mac machine and don't want to touch build commands yourself, paste this into Claude Code, Antigravity, Cursor, or Codex:
+
+```text
+Fetch the latest Finalsight development pre-release from https://github.com/hurshnarayan/finalsight/releases for this OS/distro (use the prebuilt .deb with apt if attached, otherwise unpack the Linux source tarball and run `just linux install` on Ubuntu or `just linux run` on Fedora/niri), check dependencies (`libglib2.0-dev`, GNOME extension / portal state), configure my API key or mock mode if I provide one, run `--check`, and launch Finalsight.
+```
+
 ## macOS
 
 Run `mise exec -- just run` before opening the fullscreen page. Grant Screen Recording permission in System Settings when prompted, then relaunch if macOS requires it. `--check` reports permission and capture API without prompting. Use `Ctrl+Shift+Space` to capture, `Shift+Option+X` to toggle the overlay panel on and off, and `Ctrl+Shift+Q` to quit. See [shortcuts.md](shortcuts.md) for the full shortcut reference and [config.schema.json](config.schema.json) for settings. On macOS, letter and digit shortcuts use ANSI key positions. The status panel starts in click-through mode.
