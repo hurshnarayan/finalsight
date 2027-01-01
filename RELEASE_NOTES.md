@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.2] - 2027-01-01 (Pre-release)
+
 - **Full-page capture in fullscreen macOS browsers:** Capturing while your browser is in fullscreen now selects the main webpage window instead of clipping only the top navigation bar or a small helper strip.
 - **Sharper code screenshot reading:** Standard-resolution screenshots stay at native crispness (`2048 px` max edge, quality `92`) with stricter starter identifier copying so exact platform function names stay accurate.
 - **Bottom-right pointer indicator:** The pointer status indicator sits cleanly below and to the right of your cursor, adjusts for macOS cursor sizes, and flips near screen edges.

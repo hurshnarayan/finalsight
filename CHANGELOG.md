@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.2] - 2027-01-01
+
 ### Added
 
 - Added compile-time release channel detection (`crates/core/src/build_info.rs`), `scripts/verify_stable_release.sh` under `just verify-stable` rejecting `-dev`, `(dev)`, and `(experimental)` builds, and Dedub-aligned release recommendation, `CHANGELOG.md` vs. `RELEASE_NOTES.md` `[Unreleased]`, and What's New rules across [RELEASE_POLICY.md](RELEASE_POLICY.md), [RELEASE_NOTES.md](RELEASE_NOTES.md), and [AGENTS.md](AGENTS.md).
