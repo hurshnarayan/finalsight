@@ -43,6 +43,8 @@ Release the source image after encoding. Keep at most ten compressed shots and a
 
 Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both read their compiled version (`env!("CARGO_PKG_VERSION")`) from `Cargo.toml`, reporting `lens <version> (<channel>)` via `--version` and showing `Version <version>` in the Settings sidebar. Unreleased, dev, and experimental builds/releases use `-dev` (`vx.x.x-dev` or `vx.x.x-dev.N` tags, e.g., `0.1.0-dev`), while approved stable releases use bare `vx.x.x` only. `just verify-stable` checks the executable intended for stable packaging and rejects both `-dev` prerelease versions and the `experimental` channel. Future bundles must use distinct identities and preferences.
 
+- **Automated `-dev` release packaging & distribution:** Pushing a `v*-dev*` tag on `feature/cursor-cue` triggers [.github/workflows/release-dev.yml](.github/workflows/release-dev.yml) on `macos-14` (`aarch64-apple-darwin`) to run checks and attach `.tar.gz`, `.zip`, and `SHA256SUMS.txt` to GitHub Releases. The companion Homebrew tap `hurshnarayan/homebrew-tap` provides `brew trust hurshnarayan/tap && brew install hurshnarayan/tap/finalsight-dev`.
+
 ## Trait contracts
 
 - `Capture::grab` takes a `MonitorId` and optional window `Rect`. It returns one `RgbaImage` or an error. With no usable window bounds it captures the selected monitor. Wayland uses the full monitor.

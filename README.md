@@ -13,6 +13,7 @@ lens is a desktop overlay for users who want an algorithm explanation and C++ ex
 Install via Homebrew on Apple Silicon Macs:
 
 ```sh
+brew trust hurshnarayan/tap
 brew install hurshnarayan/tap/finalsight-dev
 lens --check && lens
 ```
