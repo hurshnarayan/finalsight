@@ -8,36 +8,37 @@ mise exec -- just run --check
 
 finalsight is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. It buffers captures in memory and streams a response to a scrollable panel. The experimental Linux build supports a GNOME Wayland path and a niri path. Linux desktop acceptance is pending.
 
-## Fast install (`apt`, binary tarball, or source — no `git pull`)
+## Fast install (`apt`, Homebrew tap, `git pull` + `mise`, or The LLM way)
 
-You don't need to `git pull` inside an existing clone to install or test a release from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
+Choose whichever setup is fastest for your machine from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
 
-- **Ubuntu (`apt` one-liner with prebuilt `.deb`, zero Rust needed):**
+- **Ubuntu (`apt` one-liner with prebuilt `.deb`, no `git pull` or `mise` needed):**
+  *(Direct `apt` installs the GitHub `.deb` directly; a separate signed `apt` repo is future/pending per `RELEASE_POLICY.md`.)*
   ```sh
-  curl -fLO https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.6/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb
-  sudo apt install ./finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb
+  curl -fLO "https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.6/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+  sudo apt install --reinstall "./finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
   ```
-- **Fedora / `niri` / portable binary (`x86_64` or `aarch64`):** Download `finalsight-0.1.0-dev.6-<target>.tar.gz` from the release page, extract, and run `./finalsight --check`.
-- **Source release tarball (`v0.1.0-dev.6`, fallback):**
+- **Fedora / `niri` (portable binary, no compiling):** Download `finalsight-0.1.0-dev.6-<target>.tar.gz` (`x86_64` or `aarch64`), unpack, and run `./finalsight --check`.
+- **macOS Apple Silicon (Homebrew Tap):**
   ```sh
-  curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.6/finalsight-0.1.0-dev.6-linux-source.tar.gz | tar -xz
-  cd finalsight-0.1.0-dev.6-linux-source
-  mise exec -- just linux install   # Ubuntu (builds .deb, runs apt install, enables GNOME extension)
-  # or on Fedora / niri: mise exec -- just linux run
+  brew trust hurshnarayan/tap
+  brew install hurshnarayan/tap/finalsight-dev
   ```
-- **macOS (`brew`):**
+- **From Git source (`git clone` / `git pull` + `mise`):**
   ```sh
-  brew trust hurshnarayan/tap && brew install hurshnarayan/tap/finalsight-dev
+  git clone --branch experiment/wayland-port https://github.com/hurshnarayan/finalsight.git && cd finalsight
+  # (Or to update an existing checkout: git pull origin experiment/wayland-port)
+  mise install
+  mise exec -- just linux install   # Ubuntu (.deb + apt install + GNOME extension)
+  # or Fedora / niri: mise exec -- just linux run
   ```
-
-*(GitHub Actions builds `.deb` (`amd64` + `arm64`) and `.tar.gz` Linux packages automatically for `-dev` release tags on `experiment/wayland-port`.)*
 
 ## The LLM way (let an AI agent set it up for you)
 
 If you're setting up a fresh Ubuntu, Fedora, `niri`, or Mac machine and don't want to touch build commands yourself, paste this into Claude Code, Antigravity, Cursor, or Codex:
 
 ```text
-Fetch the latest Finalsight development pre-release from https://github.com/hurshnarayan/finalsight/releases for this OS/distro (use the prebuilt .deb with apt if attached, otherwise unpack the Linux source tarball and run `just linux install` on Ubuntu or `just linux run` on Fedora/niri), check dependencies (`libglib2.0-dev`, GNOME extension / portal state), configure my API key or mock mode if I provide one, run `--check`, and launch Finalsight.
+Fetch the latest Finalsight development pre-release from https://github.com/hurshnarayan/finalsight/releases for this OS/distro (use `brew trust hurshnarayan/tap && brew install hurshnarayan/tap/finalsight-dev` on Apple Silicon macOS, the prebuilt .deb with `sudo apt install` on Ubuntu, or the portable .tar.gz / `just linux run` on Fedora/niri), verify dependencies (`libglib2.0-dev`, GNOME extension / portal state), configure my API key or mock mode if I provide one, run `--check`, and launch Finalsight.
 ```
 
 ## macOS

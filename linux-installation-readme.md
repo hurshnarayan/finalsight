@@ -1,10 +1,55 @@
 # Install Finalsight on Linux
 
-On Ubuntu GNOME Wayland, you can build and install from this repository or install a downloaded `.deb`. If you use niri, follow the [niri setup](#niri) below. Both are development builds.
+Choose the fastest install method for your setup:
+
+1. **Fastest on Ubuntu (one-step `apt`, no `git pull` or `mise` needed)** — installs the prebuilt `.deb` directly from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases/tag/v0.1.0-dev.6). *(There is no hosted `apt install finalsight-dev` repository yet; installing the downloaded `.deb` with `apt` handles all system dependencies automatically.)*
+2. **Fedora / `niri` (portable binary, no compiling)** — download `finalsight-0.1.0-dev.6-<target>.tar.gz` from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases/tag/v0.1.0-dev.6).
+3. **Build & update from Git (`git clone` / `git pull` + `mise`)** — compile straight from `experiment/wayland-port`.
+4. **The LLM way** — paste one prompt into Claude Code, Antigravity, Cursor, or Codex and let it handle setup.
+
+*(On macOS Apple Silicon, use Homebrew instead: `brew trust hurshnarayan/tap && brew install hurshnarayan/tap/finalsight-dev`.)*
+
+---
+
+## Fast install (no `git pull`, no `mise`)
+
+### Ubuntu GNOME (`apt` with prebuilt `.deb`)
+
+Works on both `amd64` (Intel/AMD) and `arm64` (Apple Silicon VM):
+
+```sh
+curl -fLO "https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.6/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+sudo apt install --reinstall "./finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+```
+
+After installation, continue to [Open Finalsight Dev](#3-open-finalsight-dev). (On first install, sign out and back in once if GNOME hasn't discovered the cursor & stealth extension yet, or click **Fix extension** in **Settings -> Privacy**.)
+
+### Fedora & `niri` (portable binary tarball)
+
+Download the matching `finalsight-0.1.0-dev.6-x86_64-unknown-linux-gnu.tar.gz` or `finalsight-0.1.0-dev.6-aarch64-unknown-linux-gnu.tar.gz` archive (plus `SHA256SUMS.txt`) from [v0.1.0-dev.6](https://github.com/hurshnarayan/finalsight/releases/tag/v0.1.0-dev.6):
+
+```sh
+tar -xzf finalsight-0.1.0-dev.6-$(uname -m)-unknown-linux-gnu.tar.gz
+cd finalsight-0.1.0-dev.6-$(uname -m)-unknown-linux-gnu
+./finalsight --check
+./finalsight --show
+```
+
+*(Fedora GNOME users also copy `integrations/gnome-shell/finalsight-cursor@hurshnarayan.github.io` from source if using the extension manually, or run `mise exec -- just linux run` from a Git checkout.)*
+
+### The LLM way (let an AI agent install & configure everything)
+
+Paste this into Claude Code, Antigravity, Cursor, or Codex on your Linux desktop:
+
+```text
+Go to https://github.com/hurshnarayan/finalsight/releases/tag/v0.1.0-dev.6, download the matching .deb for this Ubuntu architecture (or the portable .tar.gz on Fedora/niri), verify SHA256SUMS.txt, install it with sudo apt install (or unpack and install runtime deps + GNOME extension), set up my API key or offline mock mode if I provide one, run `--check`, and start Finalsight.
+```
+
+---
 
 ## Ubuntu GNOME
 
-### Build and install from this repository
+### Build and update from this repository (`git clone` / `git pull` + `mise`)
 
 Run these steps in Ubuntu's Terminal on the machine where you want to use Finalsight. Quit Finalsight Dev before updating an existing installation.
 
@@ -15,14 +60,18 @@ Run these steps in Ubuntu's Terminal on the machine where you want to use Finals
    ```
 
 2. Install and activate mise if you do not already use it. Follow the Linux setup instructions, then return to this guide. [mise installation instructions](https://mise.jdx.dev/getting-started.html)
-3. Get the source and enter the repository folder. If you already have this branch checked out, open Terminal in that folder and continue to the next step.
+3. Clone the repository (first time) or pull the latest commits (updates):
 
    ```sh
+   # First time:
    git clone --branch experiment/wayland-port https://github.com/hurshnarayan/finalsight.git
    cd finalsight
+
+   # Updating an existing clone:
+   git pull origin experiment/wayland-port
    ```
 
-4. Install the tool versions pinned by the repository, then build and install Finalsight Dev as your normal Ubuntu user.
+4. Install the pinned tools and build + APT-install Finalsight Dev:
 
    ```sh
    mise install
@@ -101,12 +150,6 @@ Or if you saved the `.deb` directly in **Downloads**, run this in Ubuntu’s Ter
 
 ```sh
 sudo apt install --reinstall "$HOME/Downloads/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
-```
-
-If you’re using the ARM64 installer in the Ubuntu VM’s **Downloads → finalsight dev** folder, run this command.
-
-```sh
-sudo apt install --reinstall "$HOME/Downloads/finalsight dev/finalsight-dev_0.1.0-dev.1_arm64.deb"
 ```
 
 If the filename or folder differs, use the exact path to your download and keep the quotes around it. Enter your Ubuntu password if asked. Terminal doesn’t display characters while you type the password. Wait for the command to finish. `--reinstall` also works when the new `.deb` has the same version as the installed copy.
