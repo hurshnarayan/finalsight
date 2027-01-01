@@ -14,6 +14,19 @@ use crate::{Config, Error, Result};
 const MAX_EVENT: usize = 1024 * 1024;
 const MAX_OUTPUT: usize = 128 * 1024;
 const DEFAULT_PROMPT: &str = include_str!("../../../system_prompt.txt");
+const USER_TEMPLATE_PROMPT: &str = concat!(
+    "Inspect ALL attached screenshots carefully (the right-hand code editor, ",
+    "the left problem statement, and any visible verdicts or compiler errors). ",
+    "Read every starter class, method name, parameter type, and field name ",
+    "letter-by-letter (exact uppercase/lowercase, exact single vs double letters; ",
+    "do NOT autocorrect platform typos). If a compiler error says ",
+    "`has no member named 'X'; did you mean 'Y'?`, use `X` verbatim and reject `Y`. ",
+    "Return a complete pasteable file (plus required headers, matching std:: usage), ",
+    "verify compile safety and edge cases, and ALWAYS return `Template:`, ",
+    "`Approach:`, `Complexity:`, and the full ```cpp `Solution:` code block ",
+    "(never skip code just because a scrollbar is shown; use `Diagnosis:` on ",
+    "failures, or `Need more info:` only if essential types/text are completely missing)."
+);
 
 pub enum InferenceEvent {
     Delta(String),
@@ -185,16 +198,17 @@ async fn live_stream(
             )))
         }
     };
-    let content: Vec<_> = shots
+    let mut content: Vec<_> = shots
         .iter()
         .map(|shot| {
             let mut url = String::from("data:image/jpeg;base64,");
             STANDARD.encode_string(shot, &mut url);
-            json!({"type": "image_url", "image_url": {"url": url}})
+            json!({"type": "image_url", "image_url": {"url": url, "detail": "high"}})
         })
         .collect();
+    content.push(json!({"type": "text", "text": USER_TEMPLATE_PROMPT}));
     let body = json!({
-        "model": model, "stream": true, "stream_options": {"include_usage": true},
+        "model": model, "temperature": 0.1, "stream": true, "stream_options": {"include_usage": true},
         "messages": [{"role": "system", "content": prompt}, {"role": "user", "content": content}]
     });
     let mut request = client.post(endpoint.clone()).json(&body);

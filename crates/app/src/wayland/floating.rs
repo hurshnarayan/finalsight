@@ -412,8 +412,8 @@ impl CursorCue {
         dt: f32,
     ) -> Result<()> {
         if !self.visible && active {
-            self.x.jump(x + 2.0);
-            self.y.jump(y + 2.0);
+            self.x.jump(x + 10.0);
+            self.y.jump(y + 10.0);
             self.emerge.jump(0.05);
             self.alpha.jump(1.0);
             self.visible = true;
@@ -432,9 +432,9 @@ impl CursorCue {
             return self.hide();
         }
         self.x
-            .step_to(x + 2.0 + 24.0 * self.emerge.x, WATER_TRAIL, dt);
+            .step_to(x + 10.0 + 4.0 * self.emerge.x, WATER_TRAIL, dt);
         self.y
-            .step_to(y + 2.0 + 22.0 * self.emerge.x, WATER_TRAIL, dt);
+            .step_to(y + 10.0 + 4.0 * self.emerge.x, WATER_TRAIL, dt);
         let quantize = |x: f32| (x.clamp(0.0, 1.0) * 64.0).round() / 64.0;
         let style = CursorCueStyle {
             activity,
@@ -443,6 +443,7 @@ impl CursorCue {
             error_expand: quantize(self.error_expand.x),
             error_tint: quantize(self.error_tint.x),
             opacity: quantize(self.alpha.x),
+            cursor_scale: 1.0,
         };
         let x = self.x.x.round() as i32;
         let y = self.y.x.round() as i32;
