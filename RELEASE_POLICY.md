@@ -10,7 +10,7 @@
 ## Changelog vs. release notes
 
 - **`CHANGELOG.md` (technical record):** Preserve complete version history and maintain `[Unreleased]` at the top for every meaningful engineering change (features, bug fixes, capture/inference improvements, measurements, and known limitations) written in clear, plain English.
-- **`RELEASE_NOTES.md` (user-facing):** Write short, plain-English notes focused on tangible user benefits. Never include source file paths, internal symbol names, or debug jargon in `RELEASE_NOTES.md`.
+- **`RELEASE_NOTES.md` (user-facing):** Maintain an `[Unreleased]` section for upcoming user-facing highlights and keep published version sections below it. Write short, plain-English notes focused on tangible user benefits. Never include source file paths, internal symbol names, or debug jargon in `RELEASE_NOTES.md`.
 
 ## When to recommend a release (and when not to)
 
@@ -32,10 +32,11 @@ At substantial milestones, include a concise **Release candidate assessment**:
 - **Remaining release blockers & unverified checks:**
 
 Only prepare a final versioned release after explicit user authorization:
-1. Confirm the approved version number and remove `-dev` in `Cargo.toml` (only on explicit approval).
-2. Move `[Unreleased]` entries in `CHANGELOG.md` into the dated version section, finalize plain-English `RELEASE_NOTES.md`, and write `docs/releases/<version>.md`.
-3. Run all release gates (`just fmt-check check lint test smoke smoke-inference smoke-macos accept docs`) and `just verify-stable` (`scripts/verify_stable_release.sh`).
-4. Obtain separate approval for staging, committing, tagging, pushing, and publishing per [AGENTS.md](AGENTS.md#git-authorization-and-authorship).
+1. Verify the approved version number and remove `-dev` in `Cargo.toml` (only on explicit approval).
+2. Move `[Unreleased]` entries in `CHANGELOG.md` and `RELEASE_NOTES.md` into their matching dated version sections.
+3. Prepare a concise **What's New** summary (short user-benefit bullets for `docs/releases/<version>.md`, GitHub Releases, and any in-app or website announcement) derived from the verified `RELEASE_NOTES.md` highlights without internal jargon or unverified claims.
+4. Run all release gates (`just fmt-check check lint test smoke smoke-inference smoke-macos accept docs`) and `just verify-stable` ([scripts/verify_stable_release.sh](scripts/verify_stable_release.sh)).
+5. Obtain separate approval for staging, committing, tagging, pushing, and publishing per [AGENTS.md](AGENTS.md#git-authorization-and-authorship).
 
 ## Build-configuration isolation (developer vs. public)
 

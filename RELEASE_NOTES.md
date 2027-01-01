@@ -1,5 +1,11 @@
 # Release notes
 
+## [Unreleased]
+
+- **Full-page capture in fullscreen browsers:** Capturing while your browser is in fullscreen now grabs the main problem page instead of clipping only the top navigation bar.
+- **Sharper code screenshot reading:** Standard-resolution screenshots are preserved at full crispness so exact starter function names and small editor characters stay clear.
+- **Bottom-right pointer indicator:** The small pointer status indicator now sits cleanly below and to the right of your cursor, scales smoothly across macOS pointer sizes, and flips automatically near screen edges.
+
 ## Latest pre-release: v0.1.0-dev (macOS Apple Silicon)
 
 There are no finished stable (`vx.x.x`) releases yet. The first development pre-release (`v0.1.0-dev`, targeting `aarch64-apple-darwin` Apple Silicon Macs) adds:
