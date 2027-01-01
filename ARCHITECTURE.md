@@ -1,4 +1,4 @@
-- `crates/core` owns JSON config, shared errors, and frame encoding. Resize in memory with Lanczos to at most 1568 px on the long edge. Encode JPEG at quality 80.
+- `crates/core` owns JSON config, shared errors, and frame encoding. Resize in memory with Lanczos to at most 2048 px on the long edge. Encode JPEG at quality 92.
 - `core::traits` defines synchronous capture and overlay contracts and shares `MonitorId`, `Rect`, and `RgbaImage` across backends.
 - `core::shots` keeps up to 10 shots in capture order. It handles byte dedupe, FIFO eviction, drop and reset actions, and the 700 ms debounce.
 - `core::inference` owns the Tokio worker, editable prompt, SSE and mock streams, cancellation, 30 s timeout, token counts, latency, and C++ extraction.
