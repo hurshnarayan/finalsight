@@ -7,12 +7,13 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use lens_capture_mac::{CaptureTarget, MacCapture};
 use lens_core::{
-    encode_shot, floating_bar_shows_solve, floating_hit_test_state, last_code_block,
-    preview_hit_test, settings_window_hit_test, AppendShot, Config, CursorCueRenderer,
-    CursorCueStyle, Error, FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent,
-    NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit,
-    PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode,
-    FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
+    encode_shot, floating_bar_shows_solve, floating_hit_test_state, is_ghost_opacity,
+    last_code_block, preview_hit_test, settings_window_hit_test, step_opacity, toggle_opacity,
+    AppendShot, Config, CursorCueRenderer, CursorCueStyle, Error, FloatingLayout, FooterStatus,
+    HudActivity, Inference, InferenceEvent, NotchQueue, Overlay, PanelHit, PanelRenderFrame,
+    PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring,
+    UiSettingsSnapshot, ViewMode, DEFAULT_FONT_SIZE, DEFAULT_OPACITY, FLOAT_BAR_COMPACT_W,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, MAX_OPACITY, MIN_OPACITY, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
     clamp_cue_top_left, copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor,
@@ -124,6 +125,7 @@ struct Session {
     copied_until: Option<Instant>,
     cursor_cue_enabled: bool,
     hover_notch_enabled: bool,
+    restore_opacity: f32,
     cursor_x: Spring,
     cursor_y: Spring,
     cursor_alpha: Spring,
@@ -317,6 +319,32 @@ impl Session {
         }
     }
 
+    fn set_opacity(&mut self, next: f32, show_toast: bool) {
+        let next = next.clamp(MIN_OPACITY, MAX_OPACITY);
+        if !is_ghost_opacity(next) {
+            self.restore_opacity = next;
+        }
+        self.config.opacity = next;
+        self.renderer.set_opacity(next);
+        self.persist_config();
+        if show_toast && self.view_mode != ViewMode::Settings {
+            let pct = (next * 100.0).round() as u32;
+            let label = if is_ghost_opacity(next) {
+                format!("Transparent · {pct}%")
+            } else {
+                format!("Opacity · {pct}%")
+            };
+            self.notch_queue.replace(
+                label,
+                None,
+                HudActivity::Capturing,
+                PillMode::Attention,
+                TOAST_TTL,
+            );
+            self.panel_dirty = true;
+        }
+    }
+
     fn toggle_click_through(&mut self) {
         let click_through = !self.click_through;
         match self.overlay.set_click_through(click_through) {
@@ -466,15 +494,23 @@ impl Session {
                 self.persist_config();
             }
             PanelHit::OpacityDec | PanelHit::OpacityInc => {
-                let step = if hit == PanelHit::OpacityInc {
-                    0.04
-                } else {
-                    -0.04
-                };
-                let next = ((self.config.opacity + step) * 25.0).round() / 25.0;
-                let next = next.clamp(0.56, 0.96);
-                self.config.opacity = next;
-                self.renderer.set_opacity(next);
+                let delta = if hit == PanelHit::OpacityInc { 1 } else { -1 };
+                let next = step_opacity(self.config.opacity, delta);
+                self.set_opacity(next, false);
+            }
+            PanelHit::ToggleOpacity => {
+                let next = toggle_opacity(self.config.opacity, &mut self.restore_opacity);
+                self.set_opacity(next, false);
+            }
+            PanelHit::ResetDefaults => {
+                self.config.font_size = DEFAULT_FONT_SIZE;
+                self.config.opacity = DEFAULT_OPACITY;
+                self.restore_opacity = DEFAULT_OPACITY;
+                self.cursor_cue_enabled = true;
+                self.cursor_primed = false;
+                self.hover_notch_enabled = false;
+                self.renderer.set_font_size(DEFAULT_FONT_SIZE);
+                self.renderer.set_opacity(DEFAULT_OPACITY);
                 self.persist_config();
             }
             PanelHit::MenuQuit => {
@@ -1266,6 +1302,11 @@ pub fn run(config: Config, check: bool) -> Result<()> {
     };
     let hotkeys_for_run = config.hotkeys.clone();
 
+    let initial_restore = if is_ghost_opacity(config.opacity) {
+        DEFAULT_OPACITY
+    } else {
+        config.opacity
+    };
     let (send, receive) = mpsc::sync_channel::<Request>(10);
     let session = Arc::new(MainThreadBound::new(
         RefCell::new(Session {
@@ -1320,6 +1361,7 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             copied_until: None,
             cursor_cue_enabled: true,
             hover_notch_enabled: false,
+            restore_opacity: initial_restore,
             cursor_x: Spring::at(0.0),
             cursor_y: Spring::at(0.0),
             cursor_alpha: Spring::at(0.0),
@@ -1752,6 +1794,21 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             }
             Action::ToggleClickThrough => {
                 state.toggle_click_through();
+                state.reveal(&session);
+            }
+            Action::ToggleOpacity => {
+                let next = toggle_opacity(state.config.opacity, &mut state.restore_opacity);
+                state.set_opacity(next, true);
+                state.reveal(&session);
+            }
+            Action::OpacityDec => {
+                let next = step_opacity(state.config.opacity, -1);
+                state.set_opacity(next, true);
+                state.reveal(&session);
+            }
+            Action::OpacityInc => {
+                let next = step_opacity(state.config.opacity, 1);
+                state.set_opacity(next, true);
                 state.reveal(&session);
             }
             Action::Copy => {

@@ -217,8 +217,10 @@ pub enum PanelHit {
     FontInc,
     OpacityDec,
     OpacityInc,
+    ToggleOpacity,
     ToggleCursorCue,
     ToggleHoverNotch,
+    ResetDefaults,
     ToggleLogToDisk,
 }
 
@@ -327,7 +329,7 @@ pub fn draw_settings_view_in(
             height: body_h as u32,
         },
         14.0,
-        opacity_u8.clamp(218, 242),
+        opacity_u8,
         None,
     );
 
@@ -442,7 +444,8 @@ pub fn draw_settings_view_in(
         width: panel_w as u32,
         height: panel_h as u32,
     };
-    fill_rounded_rect(frame, panel_rect, 12.0, [10, 11, 14, 138]);
+    let panel_alpha = ((u16::from(opacity_u8) * 145) / 255) as u8;
+    fill_rounded_rect(frame, panel_rect, 12.0, [10, 11, 14, panel_alpha]);
     stroke_rounded_rect(frame, panel_rect, 12.0, 0.5, [255, 255, 255, 22]);
 
     let pad_x = panel_x + 28;
@@ -670,7 +673,7 @@ fn draw_appearance_pane(
             x,
             y,
             width: w,
-            height: 196,
+            height: 245,
         },
     );
 
@@ -708,7 +711,7 @@ fn draw_appearance_pane(
         },
         Icon::Sparkles,
         "Glass opacity",
-        "Stealth transparency over pages",
+        "Stealth transparency over pages (5%–100%)",
         &format!("{:.0}%", cfg.opacity * 100.0),
         hover,
     );
@@ -729,10 +732,10 @@ fn draw_appearance_pane(
             width: w,
             height: 48,
         },
-        Icon::MousePointer,
-        "Cursor follower cue",
-        "Show arrowhead + status pill near cursor",
-        cfg.cursor_cue_enabled,
+        Icon::Droplet,
+        "Transparent mode",
+        "Quick-toggle 10% ghost glass",
+        crate::is_ghost_opacity(cfg.opacity),
         hover,
     );
     draw_hairline(
@@ -752,10 +755,46 @@ fn draw_appearance_pane(
             width: w,
             height: 48,
         },
+        Icon::MousePointer,
+        "Cursor follower cue",
+        "Show arrowhead + status pill near cursor",
+        cfg.cursor_cue_enabled,
+        hover,
+    );
+    draw_hairline(
+        frame,
+        (x + 16) as f32,
+        (y + 195) as f32,
+        (w - 32) as f32,
+        DIVIDER,
+    );
+
+    draw_toggle_row(
+        frame,
+        tp,
+        Rect {
+            x,
+            y: y + 196,
+            width: w,
+            height: 48,
+        },
         Icon::Maximize,
         "Hover bar to open",
         "Pop open on pointer hover when collapsed",
         cfg.hover_notch_enabled,
+        hover,
+    );
+
+    let reset_row = appearance_reset_row_rect(x, w);
+    draw_card(frame, reset_row);
+    draw_action_button_row(
+        frame,
+        tp,
+        reset_row,
+        Icon::RotateCcw,
+        "Appearance defaults",
+        "Restore 14px font, 82% glass opacity, and cues",
+        "Reset defaults",
         hover,
     );
 }
@@ -771,7 +810,12 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
         hk.vim_up.rsplit('+').next().unwrap_or("K"),
         hk.vim_right.rsplit('+').next().unwrap_or("L"),
     );
-    let items: [(&str, &str); 10] = [
+    let opacity_step_hint = format!(
+        "{} / {}",
+        hk.opacity_dec,
+        hk.opacity_inc.rsplit('+').next().unwrap_or("Equal"),
+    );
+    let items: [(&str, &str); 12] = [
         ("Capture shot", &hk.capture),
         ("Send manually", &hk.send),
         ("Preview shots", &hk.preview),
@@ -779,11 +823,13 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
         ("Vim UI & preview", &vim_hint),
         ("Stealth hide / show", &hk.hide),
         ("Toggle pass / scroll", &hk.toggle_click_through),
+        ("Toggle transparency", &hk.toggle_opacity),
+        ("Opacity - / +", &opacity_step_hint),
         ("Copy code", &hk.copy),
         ("New session", &hk.new_session),
         ("Quit lens", &hk.quit),
     ];
-    let row_h = 34;
+    let row_h = 33;
     draw_card(
         frame,
         Rect {
@@ -819,7 +865,7 @@ fn draw_shortcuts_pane(frame: &mut Canvas, tp: &mut TextPainter<'_>, hk: &Hotkey
             },
             Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
         );
-        let key_w = (keys.chars().count() as u32 * 7 + 18).clamp(64, 186);
+        let key_w = (keys.chars().count() as u32 * 7 + 18).clamp(64, 210);
         let cap = Rect {
             x: x + w as i32 - 16 - key_w as i32,
             y: ry + 6,
@@ -941,6 +987,8 @@ pub fn draw_morph_menu_in(
         height: menu.height,
     };
 
+    let shadow_alpha = (125.0 * cfg.opacity.clamp(0.15, 1.0) * reveal).round() as u8;
+    let card_alpha = (255.0 * cfg.opacity.clamp(0.18, 0.96) * reveal).round() as u8;
     // Soft backdrop shadow + smoked glass card + top edge rim light (Sizzie `.morph-menu-card`).
     fill_rounded_rect(
         frame,
@@ -951,14 +999,9 @@ pub fn draw_morph_menu_in(
             height: card.height + 6,
         },
         16.0,
-        [0, 0, 0, (125.0 * reveal).round() as u8],
+        [0, 0, 0, shadow_alpha],
     );
-    fill_rounded_rect(
-        frame,
-        card,
-        14.0,
-        [28, 33, 37, (242.0 * reveal).round() as u8],
-    );
+    fill_rounded_rect(frame, card, 14.0, [28, 33, 37, card_alpha]);
     if let (Some(path), Some(shader)) = (
         rect_path(card, 14.0),
         LinearGradient::new(
@@ -1227,7 +1270,7 @@ pub fn hit_test_in(
                         x,
                         y,
                     ) {
-                        return Some(PanelHit::ToggleCursorCue);
+                        return Some(PanelHit::ToggleOpacity);
                     }
                     if in_rect(
                         Rect {
@@ -1239,7 +1282,23 @@ pub fn hit_test_in(
                         x,
                         y,
                     ) {
+                        return Some(PanelHit::ToggleCursorCue);
+                    }
+                    if in_rect(
+                        Rect {
+                            x: px,
+                            y: y0 + 196,
+                            width: pw,
+                            height: 48,
+                        },
+                        x,
+                        y,
+                    ) {
                         return Some(PanelHit::ToggleHoverNotch);
+                    }
+                    let reset_row = appearance_reset_row_rect(px, pw);
+                    if in_rect(reset_defaults_button_rect(reset_row), x, y) {
+                        return Some(PanelHit::ResetDefaults);
                     }
                 }
                 SettingsPane::Privacy => {
@@ -1995,6 +2054,92 @@ fn stepper_inc_rect(row: Rect) -> Rect {
     }
 }
 
+fn appearance_reset_row_rect(x: i32, w: u32) -> Rect {
+    Rect {
+        x,
+        y: 363,
+        width: w,
+        height: 48,
+    }
+}
+
+fn reset_defaults_button_rect(row: Rect) -> Rect {
+    Rect {
+        x: row.x + row.width as i32 - 122,
+        y: row.y + 11,
+        width: 108,
+        height: 26,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_action_button_row(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    row: Rect,
+    icon: Icon,
+    title: &str,
+    sub: &str,
+    button_label: &str,
+    hover: Option<(f32, f32)>,
+) {
+    draw_icon(
+        frame,
+        icon,
+        (row.x + 16) as f32,
+        (row.y + 10) as f32,
+        14.0,
+        [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 215],
+    );
+    tp.draw(
+        frame,
+        title,
+        12.5,
+        Weight::MEDIUM,
+        Rect {
+            x: row.x + 40,
+            y: row.y + 8,
+            width: row.width.saturating_sub(172),
+            height: 17,
+        },
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+    );
+    tp.draw(
+        frame,
+        sub,
+        10.5,
+        Weight::NORMAL,
+        Rect {
+            x: row.x + 40,
+            y: row.y + 26,
+            width: row.width.saturating_sub(172),
+            height: 15,
+        },
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
+    );
+    let btn = reset_defaults_button_rect(row);
+    let bg = if contains(btn, hover) {
+        [255, 255, 255, 36]
+    } else {
+        KEYCAP_BG
+    };
+    fill_rounded_rect(frame, btn, 7.0, bg);
+    stroke_rounded_rect(frame, btn, 7.0, 1.0, CARD_BORDER);
+    tp.draw(
+        frame,
+        button_label,
+        11.0,
+        Weight::MEDIUM,
+        Rect {
+            x: btn.x + 14,
+            y: btn.y + 6,
+            width: btn.width.saturating_sub(20),
+            height: 15,
+        },
+        Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+    );
+}
+
 fn contains(rect: Rect, point: Option<(f32, f32)>) -> bool {
     point.is_some_and(|(x, y)| in_rect(rect, x, y))
 }
@@ -2024,5 +2169,63 @@ pub fn water_chip_tint(hover: bool) -> [u8; 4] {
         [255, 255, 255, 26]
     } else {
         [255, 255, 255, 0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appearance_pane_hits_opacity_controls_at_expected_rows() {
+        let pbox = PanelBox::settings_window();
+        let px = pbox.panel_x() + 28;
+        let pw = (pbox.panel_w() - 56).max(200) as u32;
+        let opacity_row = Rect {
+            x: px,
+            y: 104 + 49,
+            width: pw,
+            height: 48,
+        };
+        let dec = stepper_dec_rect(opacity_row);
+        let inc = stepper_inc_rect(opacity_row);
+
+        assert_eq!(
+            settings_window_hit_test(
+                SettingsPane::Appearance,
+                dec.x as f32 + 4.0,
+                dec.y as f32 + 4.0,
+            ),
+            Some(PanelHit::OpacityDec)
+        );
+        assert_eq!(
+            settings_window_hit_test(
+                SettingsPane::Appearance,
+                inc.x as f32 + 4.0,
+                inc.y as f32 + 4.0,
+            ),
+            Some(PanelHit::OpacityInc)
+        );
+        assert_eq!(
+            settings_window_hit_test(SettingsPane::Appearance, px as f32 + 20.0, 104.0 + 115.0),
+            Some(PanelHit::ToggleOpacity)
+        );
+        assert_eq!(
+            settings_window_hit_test(SettingsPane::Appearance, px as f32 + 20.0, 104.0 + 165.0),
+            Some(PanelHit::ToggleCursorCue)
+        );
+        assert_eq!(
+            settings_window_hit_test(SettingsPane::Appearance, px as f32 + 20.0, 104.0 + 215.0),
+            Some(PanelHit::ToggleHoverNotch)
+        );
+        let reset_btn = reset_defaults_button_rect(appearance_reset_row_rect(px, pw));
+        assert_eq!(
+            settings_window_hit_test(
+                SettingsPane::Appearance,
+                reset_btn.x as f32 + 10.0,
+                reset_btn.y as f32 + 10.0,
+            ),
+            Some(PanelHit::ResetDefaults)
+        );
     }
 }

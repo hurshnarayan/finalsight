@@ -380,7 +380,8 @@ impl NotchRenderer {
         let w = layout.body_width.max(76.0);
         let h = layout.body_height.max(12.0);
         let by = layout.top_margin.max(0.0);
-        let alpha = (layout.opacity.clamp(0.45, 0.96) * 255.0).round() as u8;
+        let alpha =
+            (layout.opacity.clamp(crate::MIN_OPACITY, crate::MAX_OPACITY) * 255.0).round() as u8;
         let body_rgba = [GLASS_TINT[0], GLASS_TINT[1], GLASS_TINT[2], alpha];
         let radius = (15.0 + (h / EXPANDED_HEIGHT).clamp(0.0, 1.0) * 7.0).min(22.0);
         draw_notch_shell(frame, bx, by, w, h, radius, show_ears, body_rgba);

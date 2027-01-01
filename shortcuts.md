@@ -15,6 +15,9 @@ On macOS, `Ctrl` means the **Control** key (`⌃`), not **Command** (`⌘`).
 | `Ctrl+Shift+N` | Reset session | Clears all screenshots, closes Preview if open, clears the answer, and resets back to ready state. | `hotkeys.newSession` |
 | `Shift+Option+X` | Hide / show immediately | Immediately hides the notch panel, QuickLook preview, and cursor cue with zero fade/shrink animation (`0 ms`). Press again to restore without stealing focus. | `hotkeys.hide` |
 | `Ctrl+Shift+C` | Toggle scroll / click-through | Toggles between interactive scroll mode (default: scroll wheel & button clicks work inside the card) and click-through mode (mouse passes through to the browser/editor). | `hotkeys.toggleClickThrough` |
+| `Ctrl+Shift+O` | Toggle transparent mode | Instantly toggles between 10% ultra-transparent stealth glass and your normal opacity level. | `hotkeys.toggleOpacity` |
+| `Ctrl+Shift+Minus` | Decrease opacity | Lowers glass opacity in 5% steps down to 5% (`-`). | `hotkeys.opacityDec` |
+| `Ctrl+Shift+Equal` | Increase opacity | Raises glass opacity in 5% steps up to 100% (`+`). | `hotkeys.opacityInc` |
 | `Ctrl+Shift+A` | Copy code | Copies the last complete fenced code block (or streaming code if still inferring) to your clipboard and flashes `Copied`. | `hotkeys.copy` |
 | `Ctrl+Alt+H` | Vim left / collapse | **In Preview:** previous shot. **In Settings:** previous tab (or back to Solver). **In card:** close menu or collapse card back to notch pill. | `hotkeys.vimLeft` |
 | `Ctrl+Alt+J` | Vim down | **In expanded card:** scroll answer down smoothly. **In collapsed pill:** expand card. **In Preview:** next shot. **In Settings:** next tab. | `hotkeys.vimDown` |
@@ -58,7 +61,7 @@ Every surface — floating notch pill, expanded notch card, Morph Menu, Settings
 ### Footer Toolbar & Settings
 
 - **Left `X` (`Hide`):** Hides the overlay immediately with zero animation (same as `Shift+Option+X`).
-- **Center icons:** **New Session**, **Scroll / Click-through toggle**, **Morph Menu** (quick toggles for Mock mode, Window vs Fullscreen bounds, Cursor Cue, Hover-Notch auto-expand, Settings, Quit), and **4-pane Settings** (`General`, `Appearance`, `Shortcuts`, `Privacy` — edits persist to `config.json`).
+- **Center icons:** **New Session**, **Scroll / Click-through toggle**, **Morph Menu** (quick toggles for Mock mode, Window vs Fullscreen bounds, Cursor Cue, Hover-Notch auto-expand, Settings, Quit), and **4-pane Settings** (`General`, `Appearance` with **Glass opacity** `5%–100%`, **Transparent mode**, and **Reset defaults** to restore `14px` font, `82%` opacity, and cues, `Shortcuts`, `Privacy` — edits persist to `config.json`).
 
 ## Common workflows
 
@@ -79,11 +82,16 @@ Every surface — floating notch pill, expanded notch card, Morph Menu, Settings
 - By default, `lens` starts in **Scroll mode** (`click_through = false`), so hovering the expanded card and scrolling with your trackpad or mouse works immediately.
 - Press `Ctrl+Shift+C` (or click the scroll/cursor icon in the footer) whenever you want clicks and scrolls to pass straight through the panel to the app underneath.
 
+### Adjusting glass transparency on the fly
+
+- Press `Ctrl+Shift+O` (or toggle **Transparent mode** in **Settings → Appearance**) to switch instantly between `10%` ultra-transparent stealth glass and your normal opacity level (`82%` by default).
+- Press `Ctrl+Shift+Minus` to step opacity down by `5%` (all the way to `5%`) or `Ctrl+Shift+Equal` to step up by `5%` (up to `100%`). Text stays crisp while the glass background becomes nearly clear over underlying code or pages.
+
 ## Customizing shortcuts
 
 Edit the `hotkeys` section of `config.json` beside the `lens` executable (for development builds, `target/debug/config.json`) and restart `lens`.
 
 - Supported modifiers: `Ctrl` (`Control`), `Shift`, `Alt` (`Option`), `Cmd` (`Command`).
-- Supported keys: `Space`, `Enter` (`Return`), `Backspace`, `Delete`, `Tab`, `Escape` (`Esc`), `Left`, `Right`, `Down`, `Up`, `A`-`Z`, and `0`-`9`.
+- Supported keys: `Space`, `Enter` (`Return`), `Backspace`, `Delete`, `Tab`, `Escape` (`Esc`), `Left`, `Right`, `Down`, `Up`, `Minus` (`-`), `Equal` (`=` / `Plus`), `LeftBracket` (`[`), `RightBracket` (`]`), `A`-`Z`, and `0`-`9`.
 - Shortcuts are registered exclusively on macOS. If another app or an already-running `lens` process holds a shortcut, startup reports `macOS status -9878` for that shortcut; quit the other instance or change the key in `config.json`.
 - Key remapping tools (such as Karabiner-Elements) can intercept physical `Control+Shift` combinations before macOS delivers them. If a default shortcut does not fire from your keyboard, rebind it in `config.json` to an unused combination such as `Cmd+Alt+...` or `Ctrl+Alt+...`.

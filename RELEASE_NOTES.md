@@ -5,6 +5,7 @@
 - **Full-page capture in fullscreen browsers:** Capturing while your browser is in fullscreen now grabs the main problem page instead of clipping only the top navigation bar.
 - **Sharper code screenshot reading:** Standard-resolution screenshots are preserved at full crispness so exact starter function names and small editor characters stay clear.
 - **Bottom-right pointer indicator:** The small pointer status indicator now sits cleanly below and to the right of your cursor, scales smoothly across macOS pointer sizes, and flips automatically near screen edges.
+- **True transparent glass, quick shortcuts & Reset defaults:** Glass opacity now dials smoothly from `5%` to `100%` across every overlay panel while keeping text crisp. Use `Ctrl+Shift+O` (or **Transparent mode** in **Settings → Appearance**) to toggle `10%` ultra-transparent glass, `Ctrl+Shift+Minus` / `Ctrl+Shift+Equal` to step opacity by `5%`, or click **Reset defaults** in **Settings → Appearance** to restore `14px` type, `82%` opacity, and cues.
 
 ## Latest pre-release: v0.1.0-dev (macOS Apple Silicon)
 

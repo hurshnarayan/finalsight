@@ -16,7 +16,10 @@ mod theme;
 mod traits;
 
 pub use build_info::{CHANNEL, IS_DEV_BUILD, IS_EXPERIMENTAL, VERSION};
-pub use config::{Config, Hotkeys};
+pub use config::{
+    is_ghost_opacity, step_opacity, toggle_opacity, Config, Hotkeys, DEFAULT_FONT_SIZE,
+    DEFAULT_OPACITY, GHOST_OPACITY, MAX_OPACITY, MIN_OPACITY, OPACITY_STEP,
+};
 pub use frame::encode_shot;
 pub use hud::{
     CursorCueRenderer, CursorCueStyle, HudActivity, NotchGeometry, NotchNotification, NotchQueue,
