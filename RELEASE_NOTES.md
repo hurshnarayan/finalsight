@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.3] - 2027-01-01 (macOS Pre-release)
+
 - **Full-page capture in fullscreen browsers:** Capturing while your browser is in fullscreen now grabs the main problem page instead of clipping only the top navigation bar.
 - **Sharper code screenshot reading:** Standard-resolution screenshots are preserved at full crispness so exact starter function names and small editor characters stay clear.
 - **Bottom-right pointer indicator:** The small pointer status indicator now sits cleanly below and to the right of your cursor, scales smoothly across macOS pointer sizes, and flips automatically near screen edges.

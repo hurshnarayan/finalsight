@@ -5,7 +5,7 @@ Updated 2027-01-01.
 ## Current state
 
 - **Objective.** Complete scrollable macOS rendering and prepare experimental Wayland. X11 stays compile-only.
-- **Branch and version.** `feature/cursor-cue` (branched off `feature/overlay-rendering`, which tracks `origin/feature/overlay-rendering`). The Cargo workspace version is `0.1.0-dev`, unreleased (dev/experimental builds use `vx.x.x-dev` / `vx.x.x-dev.N`; verified stable releases use `vx.x.x` only).
+- **Branch and version.** `feature/cursor-cue` prepares the `v0.1.0-dev.3` macOS development prerelease (`Cargo.toml` workspace version `0.1.0-dev.3`; dev/experimental builds use `vx.x.x-dev` / `vx.x.x-dev.N`, verified stable releases use `vx.x.x` only).
 - **Complete.** M0 scaffolding, config schema, locked task recipes, canonical agent rules, build-channel smoke test, release policy, and benchmark and failure record formats. The service policy permits local or hosted solutions according to product fit and documented data handling. No service was added.
 - **Git workflow.** [AGENTS.md](AGENTS.md#git-authorization-and-authorship) requires separate authorization for each Git mutation and preserves human authorship and existing Git identity settings. Claude, Gemini and Qwen point to the same rules.
 - **M1.** The shared contracts, JSON config and hotkey defaults are implemented. First run creates `config.json` beside the binary. `lens --check` prints `no backend` and adds mock status when configured. Backend crates are still stubs.

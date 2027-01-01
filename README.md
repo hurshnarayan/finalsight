@@ -8,6 +8,26 @@ mise exec -- just run --check
 
 lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. On macOS, it buffers captures in memory and streams a response to a scrollable panel. Experimental Wayland follows macOS, and the X11 crates are placeholders. Full desktop acceptance is pending.
 
+## Fast install (no `git clone`)
+
+Skip `git pull` and Cargo builds on Apple Silicon Macs by grabbing the latest macOS `-dev` pre-release directly from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
+
+```sh
+curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.3/lens-0.1.0-dev.3-aarch64-apple-darwin.tar.gz | tar -xz
+cd lens-0.1.0-dev.3-aarch64-apple-darwin
+./lens --check && ./lens
+```
+
+> Direct `brew install` needs a dedicated `hurshnarayan/homebrew-tap` repo (`RELEASE_POLICY.md`), so until that tap is published, the `curl` / `gh release download` command above is the fastest zero-build install.
+
+## The LLM way (let an AI agent set it up for you)
+
+If you don't want to touch Terminal flags yourself, paste this into Claude Code, Antigravity, Cursor, or Codex on the machine where you want Finalsight running:
+
+```text
+Go to https://github.com/hurshnarayan/finalsight/releases, download the latest development pre-release for this OS (macOS Apple Silicon binary on Mac, or Linux release on Ubuntu/Fedora), verify the checksum, set up .env / API key or mock mode if I give you one, run `--check` to verify permissions or extensions, and launch it for me.
+```
+
 ## macOS
 
 Run `mise exec -- just run` before opening the fullscreen page. Grant Screen Recording permission in System Settings when prompted, then relaunch if macOS requires it. `--check` reports permission and capture API without prompting. Use `Ctrl+Shift+Space` to capture, `Shift+Option+X` to toggle the overlay panel on and off, and `Ctrl+Shift+Q` to quit. See [shortcuts.md](shortcuts.md) for the full shortcut reference and [config.schema.json](config.schema.json) for settings. On macOS, letter and digit shortcuts use ANSI key positions. The status panel starts in click-through mode.

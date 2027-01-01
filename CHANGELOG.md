@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.3] - 2027-01-01
+
 ### Added
 
 - Scaffolded the Rust workspace, config schema, and mise and just tasks.
