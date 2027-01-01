@@ -674,7 +674,7 @@ const CURSOR_BLUE: [u8; 3] = [10, 132, 255];
 const CURSOR_GREEN: [u8; 3] = [48, 209, 88];
 const CURSOR_RED: [u8; 3] = [255, 69, 58];
 
-/// Visual parameters controlling cursor cue color blending, emerge scale, and error chip.
+/// Visual parameters controlling cursor cue color blending, emerge scale, cursor size, and error chip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CursorCueStyle {
     pub activity: HudActivity,
@@ -683,6 +683,7 @@ pub struct CursorCueStyle {
     pub error_expand: f32,
     pub error_tint: f32,
     pub opacity: f32,
+    pub cursor_scale: f32,
 }
 
 impl Default for CursorCueStyle {
@@ -694,6 +695,40 @@ impl Default for CursorCueStyle {
             error_expand: 0.0,
             error_tint: 0.0,
             opacity: 1.0,
+            cursor_scale: 1.0,
+        }
+    }
+}
+
+fn cursor_cue_size_scale(cursor_scale: f32) -> f32 {
+    let s = if cursor_scale.is_finite() {
+        cursor_scale.clamp(1.0, 4.0)
+    } else {
+        1.0
+    };
+    1.0 + (s - 1.0) * 0.22
+}
+
+impl CursorCueStyle {
+    fn from_activity(
+        cue_text: Option<&str>,
+        activity: HudActivity,
+        phase: f32,
+        opacity: f32,
+    ) -> Self {
+        let is_err = activity == HudActivity::Error;
+        Self {
+            activity,
+            phase,
+            emerge: 1.0,
+            error_expand: if is_err && cue_text.is_some() {
+                1.0
+            } else {
+                0.0
+            },
+            error_tint: if is_err { 1.0 } else { 0.0 },
+            opacity,
+            ..Self::default()
         }
     }
 }
@@ -742,19 +777,7 @@ impl CursorCueRenderer {
         phase: f32,
         opacity: f32,
     ) -> Result<RgbaImage> {
-        let is_err = activity == HudActivity::Error;
-        let style = CursorCueStyle {
-            activity,
-            phase,
-            emerge: 1.0,
-            error_expand: if is_err && cue_text.is_some() {
-                1.0
-            } else {
-                0.0
-            },
-            error_tint: if is_err { 1.0 } else { 0.0 },
-            opacity,
-        };
+        let style = CursorCueStyle::from_activity(cue_text, activity, phase, opacity);
         self.render_styled(cue_text, style)
     }
 
@@ -765,19 +788,7 @@ impl CursorCueRenderer {
         phase: f32,
         opacity: f32,
     ) -> Result<RgbaImage> {
-        let is_err = activity == HudActivity::Error;
-        let style = CursorCueStyle {
-            activity,
-            phase,
-            emerge: 1.0,
-            error_expand: if is_err && cue_text.is_some() {
-                1.0
-            } else {
-                0.0
-            },
-            error_tint: if is_err { 1.0 } else { 0.0 },
-            opacity,
-        };
+        let style = CursorCueStyle::from_activity(cue_text, activity, phase, opacity);
         self.render_premultiplied_styled(cue_text, style)
     }
 
@@ -804,6 +815,8 @@ impl CursorCueRenderer {
         let expand = style.error_expand.clamp(0.0, 1.0);
         let error_tint = style.error_tint.clamp(0.0, 1.0);
         let alpha = (style.opacity.clamp(0.0, 1.0) * emerge).clamp(0.0, 1.0);
+        let size_scale = cursor_cue_size_scale(style.cursor_scale);
+        let box_size = (24.0 * size_scale).round() as u32;
 
         let error_label = (expand > 0.02)
             .then(|| cue_text.unwrap_or("error").trim())
@@ -823,12 +836,14 @@ impl CursorCueRenderer {
             0
         };
 
+        // Anchor the triangle on the left so error chips expand rightward away from the cursor.
+        let pill_gap = 2_u32;
         let width = if anim_pill_w > 0 {
-            26 + anim_pill_w + 2
+            box_size + pill_gap + anim_pill_w + 2
         } else {
-            28
+            box_size
         };
-        let height = 26_u32;
+        let height = box_size;
 
         let mut frame = Canvas::new(width, height, self.scale)
             .ok_or_else(|| Error::new("Could not allocate cursor cue"))?;
@@ -842,21 +857,37 @@ impl CursorCueRenderer {
             CURSOR_BLUE
         };
 
+        let tri_cx = box_size as f32 * 0.5;
+        let tri_cy = box_size as f32 * 0.5;
         let tri_scale = 0.22 + 0.78 * emerge;
-        if let Some(triangle) = cursor_triangle_path(tri_scale) {
+        let radius = 5.4 * size_scale * tri_scale;
+        if let Some(triangle) = cursor_rounded_triangle_path(tri_cx, tri_cy, radius) {
             let mut halo = Paint::default();
             halo.set_color_rgba8(
                 tri_rgb[0],
                 tri_rgb[1],
                 tri_rgb[2],
-                (44.0 * alpha).round() as u8,
+                (38.0 * alpha).round() as u8,
             );
             halo.anti_alias = true;
             frame.stroke_path(
                 &triangle,
                 &halo,
                 &Stroke {
-                    width: 2.8,
+                    width: 2.8 * size_scale,
+                    line_join: tiny_skia::LineJoin::Round,
+                    ..Stroke::default()
+                },
+            );
+
+            let mut rim = Paint::default();
+            rim.set_color_rgba8(8, 12, 18, (185.0 * alpha).round() as u8);
+            rim.anti_alias = true;
+            frame.stroke_path(
+                &triangle,
+                &rim,
+                &Stroke {
+                    width: 1.35 * size_scale,
                     line_join: tiny_skia::LineJoin::Round,
                     ..Stroke::default()
                 },
@@ -871,28 +902,17 @@ impl CursorCueRenderer {
             );
             fill.anti_alias = true;
             frame.fill_path(&triangle, &fill);
-
-            let mut rim = Paint::default();
-            rim.set_color_rgba8(8, 12, 18, (96.0 * alpha).round() as u8);
-            rim.anti_alias = true;
-            frame.stroke_path(
-                &triangle,
-                &rim,
-                &Stroke {
-                    width: 0.75,
-                    line_join: tiny_skia::LineJoin::Round,
-                    ..Stroke::default()
-                },
-            );
         }
 
         if let (Some(text), true) = (error_label, anim_pill_w >= 24) {
             let pill_alpha = alpha * expand;
+            let pill_h = 18_u32;
+            let pill_y = ((height as i32 - pill_h as i32) / 2).max(1);
             let pill = Rect {
-                x: 24,
-                y: 4,
+                x: (box_size + pill_gap) as i32,
+                y: pill_y,
                 width: anim_pill_w,
-                height: 18,
+                height: pill_h,
             };
             fill_rounded_rect(
                 &mut frame,
@@ -944,7 +964,7 @@ impl CursorCueRenderer {
                     ),
                     Rect {
                         x: pill.x + 7,
-                        y: 6,
+                        y: pill.y + 2,
                         width: text_w,
                         height: 14,
                     },
@@ -1157,17 +1177,30 @@ fn add_circle(path: &mut PathBuilder, cx: f32, cy: f32, r: f32) {
     path.close();
 }
 
-fn cursor_triangle_path(scale: f32) -> Option<Path> {
-    let cx = 12.5_f32;
-    let cy = 13.0_f32;
-    let scale = scale.clamp(0.1, 1.2);
+fn cursor_rounded_triangle_path(cx: f32, cy: f32, radius: f32) -> Option<Path> {
+    let r = radius.max(0.8);
+    let pts = [
+        (cx + r * 0.95, cy),
+        (cx - r * 0.72, cy + r * 0.88),
+        (cx - r * 0.72, cy - r * 0.88),
+    ];
+    let t = 0.28_f32;
+    let lerp_pt = |a: (f32, f32), b: (f32, f32), frac: f32| {
+        (a.0 + (b.0 - a.0) * frac, a.1 + (b.1 - a.1) * frac)
+    };
+
     let mut path = PathBuilder::new();
-    let p0 = (cx + (6.0 - cx) * scale, cy + (4.5 - cy) * scale);
-    let p1 = (cx + (20.8 - cx) * scale, cy + (12.6 - cy) * scale);
-    let p2 = (cx + (7.2 - cx) * scale, cy + (21.5 - cy) * scale);
-    path.move_to(p0.0, p0.1);
-    path.line_to(p1.0, p1.1);
-    path.line_to(p2.0, p2.1);
+    let start = lerp_pt(pts[0], pts[1], t);
+    path.move_to(start.0, start.1);
+    for i in 0..3 {
+        let cur = pts[(i + 1) % 3];
+        let prev = pts[i];
+        let next = pts[(i + 2) % 3];
+        let enter = lerp_pt(cur, prev, t);
+        let leave = lerp_pt(cur, next, t);
+        path.line_to(enter.0, enter.1);
+        path.quad_to(cur.0, cur.1, leave.0, leave.1);
+    }
     path.close();
     path.finish()
 }
@@ -1307,10 +1340,21 @@ mod tests {
         let idle_cue = cue
             .render_styled(None, CursorCueStyle::default())
             .expect("idle cursor triangle");
-        assert_eq!(idle_cue.width(), 28);
-        assert_eq!(idle_cue.height(), 26);
-        let center = idle_cue.get_pixel(12, 13).0;
+        assert_eq!(idle_cue.width(), 24);
+        assert_eq!(idle_cue.height(), 24);
+        let center = idle_cue.get_pixel(12, 12).0;
         assert!(center[3] > 200 && center[2] > center[1] && center[1] > center[0]);
+
+        let large_cue = cue
+            .render_styled(
+                None,
+                CursorCueStyle {
+                    cursor_scale: 4.0,
+                    ..CursorCueStyle::default()
+                },
+            )
+            .expect("magnified cursor triangle");
+        assert!(large_cue.width() >= 38 && large_cue.height() >= 38);
 
         let proc_a = cue
             .render_styled(
@@ -1332,13 +1376,13 @@ mod tests {
                 },
             )
             .expect("processing green crest");
-        assert!(proc_b.get_pixel(12, 13).0[1] > proc_a.get_pixel(12, 13).0[1]);
+        assert!(proc_b.get_pixel(12, 12).0[1] > proc_a.get_pixel(12, 12).0[1]);
 
         let err_cue = cue
             .render(Some("timed out"), HudActivity::Error, 0.4, 1.0)
             .expect("error cursor badge");
-        assert!(err_cue.width() > 60 && err_cue.height() == 26);
-        let err_px = err_cue.get_pixel(12, 13).0;
+        assert!(err_cue.width() > 60 && err_cue.height() == 24);
+        let err_px = err_cue.get_pixel(12, 12).0;
         assert!(err_px[0] > err_px[2] && err_px[3] > 200);
     }
 }

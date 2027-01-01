@@ -15,9 +15,9 @@ use lens_core::{
     FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, WATER_FADE, WATER_MORPH, WATER_TRAIL,
 };
 use lens_overlay_mac::{
-    copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor, cursor_screen,
-    request_quit, run_hotkeys, set_preview_keys, Action, FloatingHudWindow, FrameTicker,
-    MacOverlay,
+    clamp_cue_top_left, copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor,
+    cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action, FloatingHudWindow,
+    FrameTicker, MacOverlay, ScreenMetrics,
 };
 use objc2::MainThreadMarker;
 
@@ -37,19 +37,20 @@ struct CursorRenderKey {
     tint_q: i32,
     alpha_q: i32,
     scale_bits: u32,
+    cursor_scale_q: i32,
     label: Option<String>,
 }
 
 struct CursorRenderCache {
     last_render: Option<CursorRenderKey>,
-    last_h: f64,
+    last_size: (f64, f64),
 }
 
 impl CursorRenderCache {
     fn new() -> Self {
         Self {
             last_render: None,
-            last_h: 26.0,
+            last_size: (24.0, 24.0),
         }
     }
 
@@ -57,12 +58,16 @@ impl CursorRenderCache {
         self.last_render = None;
     }
 
-    fn try_reuse_with(&self, key: &CursorRenderKey, reposition: impl FnOnce(f64) -> bool) -> bool {
-        self.last_render.as_ref() == Some(key) && reposition(self.last_h)
+    fn try_reuse_with(
+        &self,
+        key: &CursorRenderKey,
+        reposition: impl FnOnce(f64, f64) -> bool,
+    ) -> bool {
+        self.last_render.as_ref() == Some(key) && reposition(self.last_size.0, self.last_size.1)
     }
 
-    fn record_shown(&mut self, key: CursorRenderKey, height: f64) {
-        self.last_h = height;
+    fn record_shown(&mut self, key: CursorRenderKey, width: f64, height: f64) {
+        self.last_size = (width, height);
         self.last_render = Some(key);
     }
 }
@@ -944,12 +949,13 @@ impl Session {
         if now.duration_since(self.cursor_scale_cache.1) >= Duration::from_secs(1) {
             self.cursor_scale_cache = (cursor_scale_factor(), now);
         }
-        let (dx, dy) = cursor_cue_offset(self.cursor_scale_cache.0);
+        let cursor_scale = self.cursor_scale_cache.0;
+        let (dx, dy) = cursor_cue_offset(cursor_scale);
         let pointer = cursor_location();
-        let origin_x = pointer.x + 2.0;
-        let origin_y = pointer.y - 2.0;
         let goal_x = pointer.x + dx;
         let goal_y = pointer.y + dy;
+        let origin_x = goal_x - 4.0;
+        let origin_y = goal_y + 4.0;
 
         if show_cursor && !self.cursor_primed {
             self.cursor_x.jump(origin_x as f32);
@@ -1032,13 +1038,16 @@ impl Session {
     }
 
     fn sync_backing_scale(&mut self) -> f64 {
-        let scale = cursor_screen(self.main)
-            .map(|s| s.backing_scale)
-            .unwrap_or(2.0);
+        self.sync_backing_scale_with_screen().0
+    }
+
+    fn sync_backing_scale_with_screen(&mut self) -> (f64, Option<ScreenMetrics>) {
+        let screen_metrics = cursor_screen(self.main).ok();
+        let scale = screen_metrics.map(|s| s.backing_scale).unwrap_or(2.0);
         let scale_f32 = scale as f32;
         self.renderer.set_scale(scale_f32);
         self.cursor_renderer.set_scale(scale_f32);
-        scale
+        (scale, screen_metrics)
     }
 
     fn draw_floating(
@@ -1048,7 +1057,7 @@ impl Session {
         has_toast: bool,
         now: Instant,
     ) {
-        let scale = self.sync_backing_scale();
+        let (scale, screen_metrics) = self.sync_backing_scale_with_screen();
         let count = self.shots.shots().len();
         let footer = FooterStatus {
             shot_count: count,
@@ -1159,6 +1168,7 @@ impl Session {
             } else {
                 0
             };
+            let cursor_scale = self.cursor_scale_cache.0;
             let key = CursorRenderKey {
                 is_processing: self.activity.is_inferring(),
                 wave_q,
@@ -1167,13 +1177,24 @@ impl Session {
                 tint_q: (tint * 32.0).round() as i32,
                 alpha_q: (opacity * 32.0).round() as i32,
                 scale_bits: (scale as f32).to_bits(),
+                cursor_scale_q: (cursor_scale * 16.0).round() as i32,
                 label: cue.clone(),
             };
-            let cx = f64::from(self.cursor_x.x);
-            let cy = f64::from(self.cursor_y.x);
-            let reused_visible = self
-                .cursor_cache
-                .try_reuse_with(&key, |h| self.cursor_window.move_at_top_left(cx, cy, h));
+            let anchor_x = f64::from(self.cursor_x.x);
+            let anchor_y = f64::from(self.cursor_y.x);
+            let pointer = cursor_location();
+            let screen_frame = screen_metrics.map(|s| s.frame);
+            let resolve_top_left = |w: f64, h: f64| {
+                if let Some(frame) = screen_frame {
+                    clamp_cue_top_left(anchor_x, anchor_y, w, h, frame, pointer, cursor_scale)
+                } else {
+                    (anchor_x, anchor_y)
+                }
+            };
+            let reused_visible = self.cursor_cache.try_reuse_with(&key, |w, h| {
+                let (tl_x, tl_y) = resolve_top_left(w, h);
+                self.cursor_window.move_at_top_left(tl_x, tl_y, h)
+            });
             if !reused_visible {
                 let style = CursorCueStyle {
                     activity: self.activity,
@@ -1182,16 +1203,20 @@ impl Session {
                     error_expand: expand,
                     error_tint: tint,
                     opacity,
+                    cursor_scale: cursor_scale as f32,
                 };
                 if let Ok(cue_img) = self
                     .cursor_renderer
                     .render_premultiplied_styled(cue.as_deref(), style)
                 {
+                    let cue_w = f64::from(cue_img.width()) / scale.clamp(1.0, 3.0);
+                    let cue_h = f64::from(cue_img.height()) / scale.clamp(1.0, 3.0);
+                    let (tl_x, tl_y) = resolve_top_left(cue_w, cue_h);
                     match self
                         .cursor_window
-                        .show_at_top_left_premultiplied(cx, cy, &cue_img, scale)
+                        .show_at_top_left_premultiplied(tl_x, tl_y, &cue_img, scale)
                     {
-                        Ok(height) => self.cursor_cache.record_shown(key, height),
+                        Ok(height) => self.cursor_cache.record_shown(key, cue_w, height),
                         Err(error) => {
                             eprintln!("lens: Could not display the cursor cue. {error}");
                         }
@@ -1925,6 +1950,7 @@ mod tests {
             tint_q: 0,
             alpha_q: 32,
             scale_bits: 2.0_f32.to_bits(),
+            cursor_scale_q: 16,
             label: None,
         }
     }
@@ -1933,13 +1959,16 @@ mod tests {
     fn cursor_cache_forces_reshow_after_invalidation_or_hidden_window() {
         let key = sample_key();
         let mut cache = CursorRenderCache::new();
-        assert!(!cache.try_reuse_with(&key, |_| true));
+        assert!(!cache.try_reuse_with(&key, |_, _| true));
 
-        cache.record_shown(key.clone(), 28.0);
-        assert!(cache.try_reuse_with(&key, |h| (h - 28.0).abs() < f64::EPSILON));
-        assert!(!cache.try_reuse_with(&key, |_| false));
+        cache.record_shown(key.clone(), 24.0, 24.0);
+        assert!(
+            cache.try_reuse_with(&key, |w, h| (w - 24.0).abs() < f64::EPSILON
+                && (h - 24.0).abs() < f64::EPSILON)
+        );
+        assert!(!cache.try_reuse_with(&key, |_, _| false));
 
         cache.invalidate();
-        assert!(!cache.try_reuse_with(&key, |_| true));
+        assert!(!cache.try_reuse_with(&key, |_, _| true));
     }
 }
