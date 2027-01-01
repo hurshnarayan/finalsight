@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.4] - 2027-01-01
+
+### Added
+
+- Added automated GitHub Actions multi-architecture Linux release packaging (`.github/workflows/release-dev.yml`) producing `amd64` and `arm64` Ubuntu `.deb` installers, portable `.tar.gz` archives, source tarball, and `SHA256SUMS.txt` on `v*-dev*` tags, plus `brew install hurshnarayan/tap/finalsight-dev` Tap documentation.
+
 ## [0.1.0-dev.2] - 2027-01-01
 
 ### Added
