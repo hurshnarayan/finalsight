@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.6] - 2027-01-01
+
+### Fixed
+
+- Fixed Linux borrow checker error in `Action::Peek` (`crates/app/src/wayland.rs`) and missing `stealth` test argument in `crates/app/src/wayland/floating.rs`, plus documented automated CI `.deb` / Homebrew tap packaging across `ARCHITECTURE.md` and `linux-installation-readme.md`.
+
 ## [0.1.0-dev.5] - 2027-01-01
 
 ### Fixed

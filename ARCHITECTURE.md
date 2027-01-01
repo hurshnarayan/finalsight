@@ -45,6 +45,8 @@ Release the source image after encoding. Keep at most ten compressed shots and a
 
 Stable builds use `target/release`. Experimental builds enable `experimental` and use `target/experimental/release`. Both read their compiled version (`env!("CARGO_PKG_VERSION")`) from `Cargo.toml`, reporting `finalsight <version> (<channel>)` via `--version` (`stable`, `dev`, or `experimental`) and showing `Version <version>` in Settings. Unreleased, dev, and experimental builds/releases use `-dev` (`vx.x.x-dev` / `vx.x.x-dev.N`), while approved stable releases use bare `vx.x.x` only. `just verify-stable` runs [scripts/verify_stable_release.sh](scripts/verify_stable_release.sh) and rejects `-dev`, `(dev)`, and `(experimental)` builds. Future bundles must use distinct identities and preferences.
 
+- **Automated `-dev` release packaging & distribution:** Pushing a `v*-dev*` tag on `experiment/wayland-port` triggers [.github/workflows/release-dev.yml](.github/workflows/release-dev.yml) across `ubuntu-24.04` (`amd64`) and `ubuntu-24.04-arm` (`arm64`) to run workspace checks and attach Ubuntu `.deb` installers (`finalsight-dev_<ver>_<arch>.deb`), portable `.tar.gz` binaries, a source tarball, and `SHA256SUMS.txt` directly to GitHub Releases. On macOS, `hurshnarayan/homebrew-tap` serves `brew install hurshnarayan/tap/finalsight-dev` (`brew trust hurshnarayan/tap` on first tap).
+
 ## Trait contracts
 
 - `Capture::grab` takes a `MonitorId` and optional window `Rect`. It returns one `RgbaImage` or an error. With no usable window bounds it captures the selected monitor. niri captures the selected output. GNOME captures the authorized window or display.

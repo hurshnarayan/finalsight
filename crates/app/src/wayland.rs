@@ -1291,22 +1291,35 @@ impl Session {
                 }
             }
             Action::Peek => {
-                if let Some(stealth) = &mut self.stealth {
+                let outcome = if let Some(stealth) = &mut self.stealth {
                     let state = stealth.query(&self.config);
                     if !state.extension_running {
-                        self.toast("Extension off — enable in Privacy", HudActivity::Error);
+                        Some((
+                            "Extension off — enable in Privacy".to_string(),
+                            HudActivity::Error,
+                        ))
                     } else if let Some(true) = stealth
                         .client
                         .as_ref()
                         .and_then(|c| c.peek(PEEK_DURATION_SECS))
                     {
-                        self.toast(
+                        Some((
                             format!("Peek · {PEEK_DURATION_SECS}s"),
                             HudActivity::Capturing,
-                        );
+                        ))
                     } else {
-                        self.toast("Peek only works while sharing", HudActivity::Idle);
+                        Some((
+                            "Peek only works while sharing".to_string(),
+                            HudActivity::Idle,
+                        ))
                     }
+                } else {
+                    None
+                };
+                if let Some((msg, activity)) = outcome {
+                    self.toast(msg, activity);
+                }
+                if let Some(stealth) = &mut self.stealth {
                     self.settings.gnome_stealth = Some(stealth.query(&self.config));
                 }
             }

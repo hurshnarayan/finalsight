@@ -493,6 +493,7 @@ mod tests {
             PathBuf::new(),
             PathBuf::new(),
             overlay,
+            None,
             tx_capture,
             tx_event,
         )

@@ -90,10 +90,17 @@ Use the `.deb` provided with your build. Published downloads are listed under **
 
 ### 2. Install or update
 
-If Finalsight Dev is already running, quit it from the bar’s menu before installing. If you saved the `.deb` directly in **Downloads**, run this in Ubuntu’s Terminal.
+If Finalsight Dev is already running, quit it from the bar’s menu before installing. To download and install directly from GitHub Releases via `apt` in one step (zero `git pull`, zero Rust toolchain):
 
 ```sh
-sudo apt install --reinstall "$HOME/Downloads/finalsight-dev_0.1.0-dev.1_$(dpkg --print-architecture).deb"
+curl -fLO "https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.6/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+sudo apt install --reinstall "./finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
+```
+
+Or if you saved the `.deb` directly in **Downloads**, run this in Ubuntu’s Terminal.
+
+```sh
+sudo apt install --reinstall "$HOME/Downloads/finalsight-dev_0.1.0-dev.6_$(dpkg --print-architecture).deb"
 ```
 
 If you’re using the ARM64 installer in the Ubuntu VM’s **Downloads → finalsight dev** folder, run this command.

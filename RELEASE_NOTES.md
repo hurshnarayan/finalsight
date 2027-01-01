@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.6] - 2027-01-01 (Pre-release)
+
+- **Prebuilt Ubuntu `apt` packages (`amd64` & `arm64`) and portable Linux archives:** First full multi-architecture GitHub Actions Linux build attaching ready-to-install `.deb` installers (`sudo apt install ./finalsight-dev_*.deb`) and portable binaries directly to GitHub Releases.
+
 ## [0.1.0-dev.5] - 2027-01-01 (Pre-release)
 
 - **Prebuilt Ubuntu `apt` packages (`amd64` & `arm64`) and portable Linux archives:** Fixes Linux continuous integration packaging and attaches ready-to-install `.deb` installers (`sudo apt install ./finalsight-dev_*.deb`) plus portable binary bundles directly to GitHub Releases.
