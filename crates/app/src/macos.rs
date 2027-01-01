@@ -7,18 +7,19 @@ use std::time::{Duration, Instant};
 use dispatch2::{DispatchQueue, MainThreadBound};
 use finalsight_capture_mac::{CaptureTarget, MacCapture};
 use finalsight_core::{
-    encode_shot, floating_hit_test_with_action, last_code_block, preview_hit_test,
-    settings_window_hit_test, AppendShot, Config, CursorCueRenderer, CursorCueStyle, Error,
-    FloatingBarAction, FloatingLayout, FooterStatus, HudActivity, Inference, InferenceEvent,
-    NotchQueue, Overlay, PanelHit, PanelRenderFrame, PanelRenderer, PillMode, PreviewHit,
-    PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring, UiSettingsSnapshot, ViewMode,
-    FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_MENU_MIN_TRAY_H, WATER_FADE,
+    encode_shot, floating_hit_test_with_action, is_ghost_opacity, last_code_block,
+    preview_hit_test, settings_window_hit_test, step_opacity, toggle_opacity, AppendShot, Config,
+    CursorCueRenderer, CursorCueStyle, Error, FloatingBarAction, FloatingLayout, FooterStatus,
+    HudActivity, Inference, InferenceEvent, NotchQueue, Overlay, PanelHit, PanelRenderFrame,
+    PanelRenderer, PillMode, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer, Spring,
+    UiSettingsSnapshot, ViewMode, DEFAULT_FONT_SIZE, DEFAULT_OPACITY, FLOAT_BAR_COMPACT_W,
+    FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_MENU_MIN_TRAY_H, MAX_OPACITY, MIN_OPACITY, WATER_FADE,
     WATER_MORPH, WATER_TRAIL,
 };
 use finalsight_overlay_mac::{
-    copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor, cursor_screen,
-    request_quit, run_hotkeys, set_preview_keys, Action, FloatingHudWindow, FrameTicker,
-    MacOverlay,
+    clamp_cue_top_left, copy_text, cursor_cue_offset, cursor_location, cursor_scale_factor,
+    cursor_screen, request_quit, run_hotkeys, set_preview_keys, Action, FloatingHudWindow,
+    FrameTicker, MacOverlay, ScreenMetrics,
 };
 use objc2::MainThreadMarker;
 
@@ -38,7 +39,39 @@ struct CursorRenderKey {
     tint_q: i32,
     alpha_q: i32,
     scale_bits: u32,
+    cursor_scale_q: i32,
     label: Option<String>,
+}
+
+struct CursorRenderCache {
+    last_render: Option<CursorRenderKey>,
+    last_size: (f64, f64),
+}
+
+impl CursorRenderCache {
+    fn new() -> Self {
+        Self {
+            last_render: None,
+            last_size: (24.0, 24.0),
+        }
+    }
+
+    fn invalidate(&mut self) {
+        self.last_render = None;
+    }
+
+    fn try_reuse_with(
+        &self,
+        key: &CursorRenderKey,
+        reposition: impl FnOnce(f64, f64) -> bool,
+    ) -> bool {
+        self.last_render.as_ref() == Some(key) && reposition(self.last_size.0, self.last_size.1)
+    }
+
+    fn record_shown(&mut self, key: CursorRenderKey, width: f64, height: f64) {
+        self.last_size = (width, height);
+        self.last_render = Some(key);
+    }
 }
 
 struct Session {
@@ -93,6 +126,7 @@ struct Session {
     copied_until: Option<Instant>,
     cursor_cue_enabled: bool,
     hover_notch_enabled: bool,
+    restore_opacity: f32,
     cursor_x: Spring,
     cursor_y: Spring,
     cursor_emerge: Spring,
@@ -102,8 +136,7 @@ struct Session {
     cursor_primed: bool,
     cursor_error_until: Option<Instant>,
     cursor_scale_cache: (f64, Instant),
-    cursor_last_render: Option<CursorRenderKey>,
-    cursor_last_h: f64,
+    cursor_cache: CursorRenderCache,
     phase: f32,
     last_tick: Instant,
     last_shimmer: Instant,
@@ -277,6 +310,32 @@ impl Session {
         }
     }
 
+    fn set_opacity(&mut self, next: f32, show_toast: bool) {
+        let next = next.clamp(MIN_OPACITY, MAX_OPACITY);
+        if !is_ghost_opacity(next) {
+            self.restore_opacity = next;
+        }
+        self.config.opacity = next;
+        self.renderer.set_opacity(next);
+        self.persist_config();
+        if show_toast && self.view_mode != ViewMode::Settings {
+            let pct = (next * 100.0).round() as u32;
+            let label = if is_ghost_opacity(next) {
+                format!("Transparent · {pct}%")
+            } else {
+                format!("Opacity · {pct}%")
+            };
+            self.notch_queue.replace(
+                label,
+                None,
+                HudActivity::Capturing,
+                PillMode::Attention,
+                TOAST_TTL,
+            );
+            self.panel_dirty = true;
+        }
+    }
+
     fn toggle_click_through(&mut self) {
         let click_through = !self.click_through;
         match self.overlay.set_click_through(click_through) {
@@ -396,7 +455,7 @@ impl Session {
                 if self.cursor_cue_enabled {
                     self.cursor_primed = false;
                 } else {
-                    self.hide_cursor_cue();
+                    self.reset_cursor_cue();
                 }
                 self.menu_open = false;
                 self.persist_config();
@@ -480,15 +539,38 @@ impl Session {
                 self.persist_config();
             }
             PanelHit::OpacityDec | PanelHit::OpacityInc => {
-                let step = if hit == PanelHit::OpacityInc {
-                    0.04
+                let delta = if hit == PanelHit::OpacityInc { 1 } else { -1 };
+                let next = step_opacity(self.config.opacity, delta);
+                self.set_opacity(next, false);
+            }
+            PanelHit::ToggleOpacity => {
+                let next = toggle_opacity(self.config.opacity, &mut self.restore_opacity);
+                self.set_opacity(next, false);
+            }
+            PanelHit::ResetDefaults => {
+                self.config.font_size = DEFAULT_FONT_SIZE;
+                self.config.opacity = DEFAULT_OPACITY;
+                self.restore_opacity = DEFAULT_OPACITY;
+                self.config.cursor_cue = true;
+                self.cursor_cue_enabled = true;
+                self.cursor_primed = false;
+                self.hover_notch_enabled = false;
+                self.renderer.set_font_size(DEFAULT_FONT_SIZE);
+                self.renderer.set_opacity(DEFAULT_OPACITY);
+                self.persist_config();
+            }
+            PanelHit::SetProviderOpenAi | PanelHit::SetProviderGemini => {
+                if hit == PanelHit::SetProviderOpenAi {
+                    self.config.select_provider_openai();
                 } else {
-                    -0.04
+                    self.config.select_provider_gemini();
+                }
+                self.model = if self.config.mock {
+                    "Mock".into()
+                } else {
+                    self.config.model.clone()
                 };
-                let next = ((self.config.opacity + step) * 25.0).round() / 25.0;
-                let next = next.clamp(0.56, 0.96);
-                self.config.opacity = next;
-                self.renderer.set_opacity(next);
+                self.inference = Inference::new(&self.config, self.prompt_path.clone());
                 self.persist_config();
             }
             PanelHit::MenuQuit => {
@@ -533,7 +615,7 @@ impl Session {
         self.cursor_alpha.jump(0.0);
         self.cursor_error_expand.jump(0.0);
         self.cursor_error_tint.jump(0.0);
-        self.last_cursor_paint = None;
+        self.cursor_cache.invalidate();
         self.cursor_window.hide();
     }
 
@@ -825,6 +907,8 @@ impl Session {
             self.panel_dirty = true;
             self.last_tick = now;
             self.cursor_primed = false;
+            self.cursor_cache.invalidate();
+            self.cursor_scale_cache = (cursor_scale_factor(), now);
         }
         self.step_frame(session, now);
     }
@@ -839,6 +923,10 @@ impl Session {
 
         if self.saved_until.is_some_and(|until| now >= until) {
             self.saved_until = None;
+            self.panel_dirty = true;
+        }
+        if self.copied_until.is_some_and(|until| now >= until) {
+            self.copied_until = None;
             self.panel_dirty = true;
         }
 
@@ -927,38 +1015,59 @@ impl Session {
 
         let show_cursor =
             self.cursor_cue_enabled && self.visible && self.view_mode != ViewMode::Settings;
+        let error_active = self.activity == HudActivity::Error
+            && self.cursor_error_until.is_some_and(|until| now < until);
+        if !error_active && self.cursor_error_until.is_some() {
+            self.cursor_error_until = None;
+        }
+        if now.duration_since(self.cursor_scale_cache.1) >= Duration::from_secs(1) {
+            self.cursor_scale_cache = (cursor_scale_factor(), now);
+        }
+        let cursor_scale = self.cursor_scale_cache.0;
+        let (dx, dy) = cursor_cue_offset(cursor_scale);
         let pointer = cursor_location();
+        let goal_x = pointer.x + dx;
+        let goal_y = pointer.y + dy;
+        let origin_x = goal_x - 4.0;
+        let origin_y = goal_y + 4.0;
         if show_cursor && !self.cursor_primed {
-            self.cursor_x.jump((pointer.x + 2.0) as f32);
-            self.cursor_y.jump((pointer.y - 2.0) as f32);
+            self.cursor_x.jump(origin_x as f32);
+            self.cursor_y.jump(origin_y as f32);
             self.cursor_emerge.jump(0.05);
             self.cursor_alpha.jump(1.0);
             self.cursor_primed = true;
         }
-        let emerge_target = if show_cursor { 1.0 } else { 0.0 };
-        let error_target = if show_cursor && self.activity == HudActivity::Error {
-            1.0
-        } else {
-            0.0
-        };
-        self.cursor_emerge.step_to(emerge_target, WATER_MORPH, dt);
-        self.cursor_alpha.step_to(emerge_target, WATER_FADE, dt);
-        self.cursor_error_expand
-            .step_to(error_target, WATER_MORPH, dt);
-        self.cursor_error_tint.step_to(error_target, WATER_FADE, dt);
+        self.cursor_emerge
+            .step_to(if show_cursor { 1.0 } else { 0.0 }, WATER_MORPH, dt);
+        self.cursor_alpha
+            .step_to(if show_cursor { 1.0 } else { 0.0 }, WATER_FADE, dt);
+        self.cursor_error_expand.step_to(
+            if show_cursor && error_active {
+                1.0
+            } else {
+                0.0
+            },
+            WATER_MORPH,
+            dt,
+        );
+        self.cursor_error_tint.step_to(
+            if show_cursor && error_active {
+                1.0
+            } else {
+                0.0
+            },
+            WATER_FADE,
+            dt,
+        );
 
-        if !show_cursor && self.cursor_alpha.x <= 0.02 {
-            self.cursor_primed = false;
-            self.cursor_emerge.jump(0.0);
-            self.cursor_error_expand.jump(0.0);
-            self.cursor_error_tint.jump(0.0);
-            self.last_cursor_paint = None;
-        } else if self.cursor_primed {
-            let emerge = f64::from(self.cursor_emerge.x);
-            let target_x = (pointer.x + 2.0 + (CURSOR_OFFSET_X - 2.0) * emerge) as f32;
-            let target_y = (pointer.y - 2.0 + (CURSOR_OFFSET_Y + 2.0) * emerge) as f32;
+        let e = f64::from(self.cursor_emerge.x.clamp(0.0, 1.0));
+        let target_x = (origin_x + (goal_x - origin_x) * e) as f32;
+        let target_y = (origin_y + (goal_y - origin_y) * e) as f32;
+        if show_cursor || self.cursor_emerge.x > 0.02 {
             self.cursor_x.step_to(target_x, WATER_TRAIL, dt);
             self.cursor_y.step_to(target_y, WATER_TRAIL, dt);
+        } else {
+            self.cursor_primed = false;
         }
 
         self.draw_floating(target_layout, has_answer, queue_pending, now);
@@ -966,6 +1075,7 @@ impl Session {
 
         let still_animating = self.activity.is_processing()
             || self.saved_until.is_some()
+            || self.copied_until.is_some()
             || self.pending_scroll.abs() > 0.01
             || self.panel_dirty
             || self.stream_dirty
@@ -973,6 +1083,10 @@ impl Session {
             || show_cursor
             || !self.tray_h.settled()
             || !self.menu_reveal.settled()
+            || self.cursor_emerge.x > 0.02
+            || !self.cursor_emerge.settled()
+            || !self.cursor_error_expand.settled()
+            || !self.cursor_error_tint.settled()
             || self.cursor_alpha.x > 0.02
             || !self.cursor_alpha.settled();
         if still_animating {
@@ -998,13 +1112,16 @@ impl Session {
     }
 
     fn sync_backing_scale(&mut self) -> f64 {
-        let scale = cursor_screen(self.main)
-            .map(|s| s.backing_scale)
-            .unwrap_or(2.0);
+        self.sync_backing_scale_with_screen().0
+    }
+
+    fn sync_backing_scale_with_screen(&mut self) -> (f64, Option<ScreenMetrics>) {
+        let screen_metrics = cursor_screen(self.main).ok();
+        let scale = screen_metrics.map(|s| s.backing_scale).unwrap_or(2.0);
         let scale_f32 = scale as f32;
         self.renderer.set_scale(scale_f32);
         self.cursor_renderer.set_scale(scale_f32);
-        scale
+        (scale, screen_metrics)
     }
 
     fn draw_floating(
@@ -1014,7 +1131,7 @@ impl Session {
         has_toast: bool,
         now: Instant,
     ) {
-        let scale = self.sync_backing_scale();
+        let (scale, screen_metrics) = self.sync_backing_scale_with_screen();
         let count = self.shots.shots().len();
         let footer = FooterStatus {
             shot_count: count,
@@ -1096,45 +1213,79 @@ impl Session {
             }
         }
 
-        if self.cursor_primed && self.cursor_alpha.x > 0.02 {
-            let quantize = |v: f32| (v.clamp(0.0, 1.0) * 64.0).round() / 64.0;
-            let cue = self.cursor_cue_label();
-            let style = CursorCueStyle {
-                activity: self.activity,
-                phase: if self.activity.is_inferring() {
-                    self.phase
-                } else {
-                    0.0
-                },
-                emerge: quantize(self.cursor_emerge.x),
-                error_expand: quantize(self.cursor_error_expand.x),
-                error_tint: quantize(self.cursor_error_tint.x),
-                opacity: quantize(self.cursor_alpha.x),
+        let cursor_visible = self.visible
+            && self.view_mode != ViewMode::Settings
+            && self.cursor_emerge.x > 0.03
+            && self.cursor_alpha.x > 0.02
+            && (self.cursor_cue_enabled || !self.cursor_emerge.settled());
+        if cursor_visible {
+            let expand = self.cursor_error_expand.x.clamp(0.0, 1.0);
+            let tint = self.cursor_error_tint.x.clamp(0.0, 1.0);
+            let emerge = self.cursor_emerge.x.clamp(0.0, 1.0);
+            let opacity = self.cursor_alpha.x.clamp(0.0, 1.0);
+            let cue = (expand > 0.02).then(|| self.cursor_cue_label()).flatten();
+            let wave_q = if self.activity.is_inferring() && tint <= 0.01 {
+                ((0.5 - 0.5 * (self.phase * 1.15).cos()) * 64.0).round() as i32
+            } else {
+                0
             };
-            let scale_key = (scale * 100.0).round() as u32;
-            let top_left_x = f64::from(self.cursor_x.x);
-            let top_left_y = f64::from(self.cursor_y.x);
-            let cache_hit = self
-                .last_cursor_paint
-                .as_ref()
-                .is_some_and(|(s, label, sk)| *s == style && *label == cue && *sk == scale_key);
-            if cache_hit {
-                self.cursor_window.move_top_left_to(top_left_x, top_left_y);
-            } else if let Ok(cue_img) = self
-                .cursor_renderer
-                .render_premultiplied_styled(cue.as_deref(), style)
-            {
-                if let Err(error) = self
-                    .cursor_window
-                    .show_at_top_left_premultiplied(top_left_x, top_left_y, &cue_img, scale)
-                {
-                    eprintln!("finalsight: Could not display the cursor cue. {error}");
+            let cursor_scale = self.cursor_scale_cache.0;
+            let key = CursorRenderKey {
+                is_processing: self.activity.is_inferring(),
+                wave_q,
+                emerge_q: (emerge * 48.0).round() as i32,
+                expand_q: (expand * 48.0).round() as i32,
+                tint_q: (tint * 32.0).round() as i32,
+                alpha_q: (opacity * 32.0).round() as i32,
+                scale_bits: (scale as f32).to_bits(),
+                cursor_scale_q: (cursor_scale * 16.0).round() as i32,
+                label: cue.clone(),
+            };
+            let anchor_x = f64::from(self.cursor_x.x);
+            let anchor_y = f64::from(self.cursor_y.x);
+            let pointer = cursor_location();
+            let screen_frame = screen_metrics.map(|s| s.frame);
+            let resolve_top_left = |w: f64, h: f64| {
+                if let Some(frame) = screen_frame {
+                    clamp_cue_top_left(anchor_x, anchor_y, w, h, frame, pointer, cursor_scale)
                 } else {
-                    self.last_cursor_paint = Some((style, cue, scale_key));
+                    (anchor_x, anchor_y)
+                }
+            };
+            let reused_visible = self.cursor_cache.try_reuse_with(&key, |w, h| {
+                let (tl_x, tl_y) = resolve_top_left(w, h);
+                self.cursor_window.move_at_top_left(tl_x, tl_y, h)
+            });
+            if !reused_visible {
+                let style = CursorCueStyle {
+                    activity: self.activity,
+                    phase: self.phase,
+                    emerge,
+                    error_expand: expand,
+                    error_tint: tint,
+                    opacity,
+                    cursor_scale: cursor_scale as f32,
+                };
+                if let Ok(cue_img) = self
+                    .cursor_renderer
+                    .render_premultiplied_styled(cue.as_deref(), style)
+                {
+                    let cue_w = f64::from(cue_img.width()) / scale.clamp(1.0, 3.0);
+                    let cue_h = f64::from(cue_img.height()) / scale.clamp(1.0, 3.0);
+                    let (tl_x, tl_y) = resolve_top_left(cue_w, cue_h);
+                    match self
+                        .cursor_window
+                        .show_at_top_left_premultiplied(tl_x, tl_y, &cue_img, scale)
+                    {
+                        Ok(height) => self.cursor_cache.record_shown(key, cue_w, height),
+                        Err(error) => {
+                            eprintln!("finalsight: Could not display the cursor cue. {error}");
+                        }
+                    }
                 }
             }
         } else {
-            self.last_cursor_paint = None;
+            self.cursor_cache.invalidate();
             self.cursor_window.hide();
         }
     }
@@ -1179,6 +1330,11 @@ pub fn run(config: Config, check: bool) -> Result<()> {
     };
     let hotkeys_for_run = config.hotkeys.clone();
     let cursor_cue_enabled = config.cursor_cue;
+    let initial_restore = if is_ghost_opacity(config.opacity) {
+        DEFAULT_OPACITY
+    } else {
+        config.opacity
+    };
 
     let (send, receive) = mpsc::sync_channel::<Request>(10);
     let session = Arc::new(MainThreadBound::new(
@@ -1231,8 +1387,10 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             settings_hover: None,
             settings_hover_hit: None,
             saved_until: None,
+            copied_until: None,
             cursor_cue_enabled,
             hover_notch_enabled: false,
+            restore_opacity: initial_restore,
             cursor_x: Spring::at(0.0),
             cursor_y: Spring::at(0.0),
             cursor_emerge: Spring::at(0.0),
@@ -1240,7 +1398,9 @@ pub fn run(config: Config, check: bool) -> Result<()> {
             cursor_error_expand: Spring::at(0.0),
             cursor_error_tint: Spring::at(0.0),
             cursor_primed: false,
-            last_cursor_paint: None,
+            cursor_error_until: None,
+            cursor_scale_cache: (cursor_scale_factor(), Instant::now()),
+            cursor_cache: CursorRenderCache::new(),
             phase: 0.0,
             last_tick: Instant::now(),
             last_shimmer: Instant::now(),
@@ -1655,6 +1815,21 @@ pub fn run(config: Config, check: bool) -> Result<()> {
                 state.toggle_click_through();
                 state.reveal(&session);
             }
+            Action::ToggleOpacity => {
+                let next = toggle_opacity(state.config.opacity, &mut state.restore_opacity);
+                state.set_opacity(next, true);
+                state.reveal(&session);
+            }
+            Action::OpacityDec => {
+                let next = step_opacity(state.config.opacity, -1);
+                state.set_opacity(next, true);
+                state.reveal(&session);
+            }
+            Action::OpacityInc => {
+                let next = step_opacity(state.config.opacity, 1);
+                state.set_opacity(next, true);
+                state.reveal(&session);
+            }
             Action::Copy => {
                 state.copy_solution();
                 state.reveal(&session);
@@ -1788,7 +1963,7 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
                                             Some(sub),
                                             HudActivity::Done,
                                             PillMode::DoneBulge,
-                                            BULGE_TTL,
+                                            ATTENTION_TTL,
                                         );
                                     }
                                     InferenceEvent::Failed(error) => {
@@ -1853,5 +2028,41 @@ fn submit(session: &Desktop, state: &mut Session, shots: Vec<Arc<[u8]>>) {
             state.set_status(message, HudActivity::Error);
             state.reveal(session);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_key() -> CursorRenderKey {
+        CursorRenderKey {
+            is_processing: false,
+            wave_q: 0,
+            emerge_q: 48,
+            expand_q: 0,
+            tint_q: 0,
+            alpha_q: 32,
+            scale_bits: 2.0_f32.to_bits(),
+            cursor_scale_q: 16,
+            label: None,
+        }
+    }
+
+    #[test]
+    fn cursor_cache_forces_reshow_after_invalidation_or_hidden_window() {
+        let key = sample_key();
+        let mut cache = CursorRenderCache::new();
+        assert!(!cache.try_reuse_with(&key, |_, _| true));
+
+        cache.record_shown(key.clone(), 24.0, 24.0);
+        assert!(
+            cache.try_reuse_with(&key, |w, h| (w - 24.0).abs() < f64::EPSILON
+                && (h - 24.0).abs() < f64::EPSILON)
+        );
+        assert!(!cache.try_reuse_with(&key, |_, _| false));
+
+        cache.invalidate();
+        assert!(!cache.try_reuse_with(&key, |_, _| true));
     }
 }

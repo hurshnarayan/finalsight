@@ -11,6 +11,9 @@ On macOS, Ctrl is Control and the default Hide key uses Option. On Ubuntu GNOME,
 | Ctrl+Shift+N | Clear the screenshots and answer | `hotkeys.newSession` |
 | Shift+Option+X (macOS), Shift+Alt+X (GNOME) | Hide or restore Finalsight immediately | `hotkeys.hide` |
 | Ctrl+Shift+C | Toggle between scroll and click-through | `hotkeys.toggleClickThrough` |
+| Ctrl+Shift+O | Toggle between 10% transparent mode and your normal opacity | `hotkeys.toggleOpacity` |
+| Ctrl+Shift+Minus | Decrease glass opacity by 5% (down to 5%) | `hotkeys.opacityDec` |
+| Ctrl+Shift+Equal | Increase glass opacity by 5% (up to 100%) | `hotkeys.opacityInc` |
 | Ctrl+Shift+A | Copy the most recent complete code block | `hotkeys.copy` |
 | Ctrl+Alt+H | Preview previous, Settings previous, or close the menu | `hotkeys.vimLeft` |
 | Ctrl+Alt+J | Preview next, Settings next, or scroll down | `hotkeys.vimDown` |
@@ -30,8 +33,14 @@ The Hide shortcut and the answer tray’s Hide button hide the bar, Preview, Set
 
 In click-through mode, pointer events reach the app underneath the solver. Use the shortcut again to restore scrolling and buttons.
 
+## Opacity and transparency
+
+- Press **Ctrl+Shift+O** (or toggle **Transparent mode** in **Settings → Appearance**) to flip between `10%` ultra-transparent stealth glass and your saved normal opacity (`82%` by default).
+- Press **Ctrl+Shift+Minus** to step glass opacity down by `5%` (down to `5%`) or **Ctrl+Shift+Equal** to step up by `5%` (up to `100%`). You can also use the **Glass opacity** `-` / `+` buttons or **Reset defaults** in **Settings → Appearance** to restore `14px` font, `82%` opacity, and cues.
+- For custom shortcuts or niri bindings, use `finalsight-dev opacity-toggle`, `finalsight-dev opacity-dec`, and `finalsight-dev opacity-inc`.
+
 ## Customizing shortcuts
 
-On macOS, edit `hotkeys` in the `config.json` beside the executable, then restart Finalsight. A conflict with another registration can appear as `macOS status -9878`.
+On macOS, edit `hotkeys` in the `config.json` beside the executable, then restart Finalsight. Supported keys include `Space`, `Enter`, `Backspace`, `Delete`, `Tab`, `Escape`, `Left`/`Right`/`Down`/`Up`, `Minus` (`-`), `Equal` (`=` / `Plus`), `LeftBracket` (`[`), `RightBracket` (`]`), `A`–`Z`, and `0`–`9`. A conflict with another registration can appear as `macOS status -9878`.
 
 On the Ubuntu package, preferences live in `$XDG_CONFIG_HOME/finalsight-dev/config.json` or `~/.config/finalsight-dev/config.json`. The configured keys are suggestions to the GNOME shortcut portal. GNOME manages the actual assignments. The Shortcuts page shows the assignments after approval and labels unassigned actions.

@@ -8,6 +8,36 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::shots::{validate_capacity, MAX_SHOTS};
 use crate::{Error, Result};
 
+pub const MIN_OPACITY: f32 = 0.05;
+pub const MAX_OPACITY: f32 = 1.00;
+pub const OPACITY_STEP: f32 = 0.05;
+pub const GHOST_OPACITY: f32 = 0.10;
+pub const GHOST_THRESHOLD: f32 = 0.25;
+pub const DEFAULT_OPACITY: f32 = 0.82;
+pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+
+pub fn is_ghost_opacity(opacity: f32) -> bool {
+    opacity <= GHOST_THRESHOLD + 0.001
+}
+
+/// Step glass opacity in clean 5% increments across `[MIN_OPACITY, MAX_OPACITY]`.
+pub fn step_opacity(current: f32, delta_steps: i32) -> f32 {
+    let next = current + delta_steps as f32 * OPACITY_STEP;
+    ((next / OPACITY_STEP).round() * OPACITY_STEP).clamp(MIN_OPACITY, MAX_OPACITY)
+}
+
+/// Toggle between ultra-transparent (`GHOST_OPACITY`) and the previous normal opacity.
+pub fn toggle_opacity(current: f32, restore_target: &mut f32) -> f32 {
+    if !is_ghost_opacity(current) {
+        *restore_target = current.clamp(GHOST_THRESHOLD + OPACITY_STEP, MAX_OPACITY);
+        GHOST_OPACITY
+    } else if !is_ghost_opacity(*restore_target) {
+        restore_target.clamp(MIN_OPACITY, MAX_OPACITY)
+    } else {
+        DEFAULT_OPACITY
+    }
+}
+
 /// Settings shared by the frontend and inference worker.
 #[derive(Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -321,8 +351,8 @@ impl Default for Config {
             model: "gpt-4o-mini".into(),
             capture_window_bounds: true,
             max_shots: MAX_SHOTS,
-            font_size: 14.0,
-            opacity: 0.82,
+            font_size: DEFAULT_FONT_SIZE,
+            opacity: DEFAULT_OPACITY,
             hotkeys: Hotkeys::default(),
             mock: false,
             log_to_disk: false,
@@ -342,6 +372,9 @@ pub struct Hotkeys {
     pub new_session: String,
     pub hide: String,
     pub toggle_click_through: String,
+    pub toggle_opacity: String,
+    pub opacity_dec: String,
+    pub opacity_inc: String,
     pub copy: String,
     pub quit: String,
     pub vim_left: String,
@@ -360,6 +393,9 @@ impl Default for Hotkeys {
             new_session: "Ctrl+Shift+N".into(),
             hide: "Shift+Option+X".into(),
             toggle_click_through: "Ctrl+Shift+C".into(),
+            toggle_opacity: "Ctrl+Shift+O".into(),
+            opacity_dec: "Ctrl+Shift+Minus".into(),
+            opacity_inc: "Ctrl+Shift+Equal".into(),
             copy: "Ctrl+Shift+A".into(),
             quit: "Ctrl+Shift+Q".into(),
             vim_left: "Ctrl+Alt+H".into(),
@@ -538,5 +574,18 @@ mod tests {
             .expect("clear manual key");
         assert!(!reloaded.has_manual_api_key());
         assert!(!Config::api_key_path(&path).exists());
+    }
+
+    #[test]
+    fn opacity_step_and_toggle_reach_transparent_range_and_restore() {
+        let mut restore = DEFAULT_OPACITY;
+        assert!((step_opacity(0.10, -2) - MIN_OPACITY).abs() < 1e-6);
+        assert!((step_opacity(0.95, 3) - MAX_OPACITY).abs() < 1e-6);
+        assert!((step_opacity(0.82, -1) - 0.75).abs() < 1e-6);
+
+        let ghost = toggle_opacity(0.65, &mut restore);
+        assert!((ghost - GHOST_OPACITY).abs() < 1e-6);
+        assert!((restore - 0.65).abs() < 1e-6);
+        assert!((toggle_opacity(ghost, &mut restore) - 0.65).abs() < 1e-6);
     }
 }

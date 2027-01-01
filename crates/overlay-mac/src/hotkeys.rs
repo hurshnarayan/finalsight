@@ -18,6 +18,9 @@ pub enum Action {
     NewSession,
     Hide,
     ToggleClickThrough,
+    ToggleOpacity,
+    OpacityDec,
+    OpacityInc,
     Copy,
     Quit,
     VimLeft,
@@ -28,7 +31,7 @@ pub enum Action {
     PreviewDelete,
 }
 
-const ACTIONS: [Action; 19] = [
+const ACTIONS: [Action; 22] = [
     Action::Capture,
     Action::Send,
     Action::DropLast,
@@ -36,13 +39,16 @@ const ACTIONS: [Action; 19] = [
     Action::NewSession,
     Action::Hide,
     Action::ToggleClickThrough,
+    Action::ToggleOpacity,
+    Action::OpacityDec,
+    Action::OpacityInc,
     Action::Copy,
     Action::Quit,
     Action::VimLeft,
     Action::VimDown,
     Action::VimUp,
     Action::VimRight,
-    // Temporary Preview navigation keys (indices 13..18): Left, Right, Down, Up, Escape, Backspace
+    // Temporary Preview navigation keys (indices 16..21): Left, Right, Down, Up, Escape, Backspace
     Action::VimLeft,
     Action::VimRight,
     Action::VimDown,
@@ -114,6 +120,9 @@ pub fn run_hotkeys<F: FnMut(Action) + 'static>(hotkeys: &Hotkeys, callback: F) -
         &hotkeys.new_session,
         &hotkeys.hide,
         &hotkeys.toggle_click_through,
+        &hotkeys.toggle_opacity,
+        &hotkeys.opacity_dec,
+        &hotkeys.opacity_inc,
         &hotkeys.copy,
         &hotkeys.quit,
         &hotkeys.vim_left,
@@ -192,12 +201,12 @@ pub fn set_preview_keys(_main: MainThreadMarker, active: bool) {
         // SAFETY: `GetApplicationEventTarget` is valid on the AppKit main thread.
         let target = unsafe { GetApplicationEventTarget() };
         const PREVIEW_SPECS: [(u32, u32); 6] = [
-            (123, 13), // Left arrow -> VimLeft
-            (124, 14), // Right arrow -> VimRight
-            (125, 15), // Down arrow -> VimDown
-            (126, 16), // Up arrow -> VimUp
-            (53, 17),  // Escape -> PreviewClose
-            (51, 18),  // Backspace -> PreviewDelete
+            (123, 16), // Left arrow -> VimLeft
+            (124, 17), // Right arrow -> VimRight
+            (125, 18), // Down arrow -> VimDown
+            (126, 19), // Up arrow -> VimUp
+            (53, 20),  // Escape -> PreviewClose
+            (51, 21),  // Backspace -> PreviewDelete
         ];
         for (code, id_num) in PREVIEW_SPECS {
             let id = HotKeyId {
@@ -329,6 +338,10 @@ fn parse_hotkey(shortcut: &str) -> Result<(u32, u32)> {
         "right" => 124,
         "down" => 125,
         "up" => 126,
+        "minus" | "-" => 27,
+        "equal" | "equals" | "=" | "plus" => 24,
+        "leftbracket" | "lbracket" | "[" => 33,
+        "rightbracket" | "rbracket" | "]" => 30,
         key => match key.as_bytes() {
             [letter @ b'a'..=b'z'] => [
                 0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13,
@@ -363,6 +376,18 @@ mod tests {
         );
         assert_eq!(parse_hotkey("Shift+Option+X").expect("hide"), (7, 0x0A00));
         assert_eq!(parse_hotkey("Ctrl+Alt+H").expect("vim left"), (4, 0x1800));
+        assert_eq!(
+            parse_hotkey("Ctrl+Shift+O").expect("opacity toggle"),
+            (31, 0x1200)
+        );
+        assert_eq!(
+            parse_hotkey("Ctrl+Shift+Minus").expect("opacity dec"),
+            (27, 0x1200)
+        );
+        assert_eq!(
+            parse_hotkey("Ctrl+Shift+Equal").expect("opacity inc"),
+            (24, 0x1200)
+        );
         assert!(parse_hotkey("Space").is_err());
         assert!(parse_hotkey("Ctrl+Unknown").is_err());
 

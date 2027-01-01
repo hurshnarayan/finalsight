@@ -457,7 +457,7 @@ impl PanelRenderer {
             PanelBox::settings_window(),
             pane,
             settings,
-            self.opacity.max(228),
+            self.opacity,
             hover,
             saved_flash,
             feedback,
@@ -493,7 +493,13 @@ impl PanelRenderer {
             };
             let del_hover = hover_in(del_rect, hover);
             let tile_hovered = hover_in(tile, hover) || del_hover;
-            draw_hex_glass_shell(frame, tile, 8.0, 220, tile_hovered.then_some(WATER_CYAN));
+            draw_hex_glass_shell(
+                frame,
+                tile,
+                8.0,
+                self.opacity,
+                tile_hovered.then_some(WATER_CYAN),
+            );
             if let Some(pixmap) = &self.thumbnails[index].1 {
                 let px =
                     x as f32 + (FLOAT_SHOT_W as f32 - pixmap.width() as f32 / self.scale) * 0.5;
@@ -561,7 +567,7 @@ impl PanelRenderer {
         let action = FloatingBarAction::for_activity(shot_count, spec.activity, has_answer);
         let bar = floating_bar_rect_for(canvas_w, bar_y, action.visible());
         let accent = spec.activity.accent();
-        let bar_alpha = self.opacity.clamp(176, 212);
+        let bar_alpha = self.opacity;
         // Clean Hex glass shell with zero hard pill borders.
         draw_hex_glass_shell(frame, bar, 12.0, bar_alpha, processing.then_some(accent));
 
@@ -847,13 +853,7 @@ impl PanelRenderer {
             height: h,
         };
         let accent = activity.accent();
-        draw_hex_glass_shell(
-            frame,
-            toast_rect,
-            15.0,
-            self.opacity.clamp(182, 218),
-            Some(accent),
-        );
+        draw_hex_glass_shell(frame, toast_rect, 15.0, self.opacity, Some(accent));
         draw_icon(
             frame,
             activity.icon(),
@@ -892,7 +892,7 @@ impl PanelRenderer {
             height: pbox.h as u32,
         };
         let accent = spec.activity.accent();
-        let tray_alpha = self.opacity.clamp(186, 224);
+        let tray_alpha = self.opacity;
         draw_hex_glass_shell(
             frame,
             tray_rect,
@@ -924,7 +924,7 @@ impl PanelRenderer {
                     local_box,
                     spec.settings_pane,
                     spec.settings,
-                    self.opacity.max(225),
+                    self.opacity,
                     local_hover,
                     spec.saved_flash,
                     None,
@@ -1173,7 +1173,13 @@ impl PanelRenderer {
             };
             let del_hover = hover_in(del_rect, hover);
             let tile_hovered = hover_in(tile, hover) || del_hover;
-            fill_rounded_rect(frame, tile, 6.0, THUMB_BG);
+            let thumb_alpha = ((u16::from(self.opacity) * u16::from(THUMB_BG[3])) / 255) as u8;
+            fill_rounded_rect(
+                frame,
+                tile,
+                6.0,
+                [THUMB_BG[0], THUMB_BG[1], THUMB_BG[2], thumb_alpha],
+            );
             if let Some(pixmap) = &self.thumbnails[index].1 {
                 let px = x as f32 + (THUMB_WIDTH as f32 - pixmap.width() as f32 / self.scale) * 0.5;
                 let py = pbox.thumb_y as f32
@@ -1342,7 +1348,7 @@ impl PanelRenderer {
                     pbox,
                     spec.settings_pane,
                     spec.settings,
-                    self.opacity.max(225),
+                    self.opacity,
                     spec.hover,
                     spec.saved_flash,
                     None,
@@ -1850,7 +1856,8 @@ impl PanelRenderer {
             width: w,
             height: 112,
         };
-        fill_rounded_rect(frame, code_box, 10.0, [10, 11, 14, 142]);
+        let code_box_alpha = ((u16::from(self.opacity) * 142) / 255) as u8;
+        fill_rounded_rect(frame, code_box, 10.0, [10, 11, 14, code_box_alpha]);
         stroke_rounded_rect(frame, code_box, 10.0, 0.5, [255, 255, 255, 24]);
         draw_skeleton_shimmer(
             frame,
@@ -3552,12 +3559,73 @@ mod tests {
             Some(PanelHit::SettingsTab(SettingsPane::Appearance))
         );
         assert_eq!(
-            crate::settings_window_hit_test(SettingsPane::General, 740.0, 396.0),
+            crate::settings_window_hit_test(SettingsPane::General, 650.0, 315.0),
+            Some(PanelHit::SetProviderOpenAi)
+        );
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 740.0, 315.0),
+            Some(PanelHit::SetProviderGemini)
+        );
+        assert_eq!(
+            crate::settings_window_hit_test(SettingsPane::General, 740.0, 450.0),
             Some(PanelHit::PasteApiKey)
         );
         assert_eq!(
-            crate::settings_window_hit_test(SettingsPane::General, 660.0, 396.0),
+            crate::settings_window_hit_test(SettingsPane::General, 660.0, 450.0),
             Some(PanelHit::ClearApiKey)
+        );
+
+        let mut ghost_renderer =
+            PanelRenderer::with_scale(13.5, crate::MIN_OPACITY, 2.0).expect("ghost renderer");
+        let ghost_settings_snapshot = UiSettingsSnapshot {
+            opacity: crate::MIN_OPACITY,
+            ..settings.clone()
+        };
+        let ghost_win = ghost_renderer
+            .render_settings_window_premultiplied(
+                SettingsPane::Appearance,
+                &ghost_settings_snapshot,
+                None,
+                false,
+                None,
+            )
+            .expect("ghost settings window");
+        let sidebar_bg = ghost_win.get_pixel(40, 460);
+        assert!(
+            sidebar_bg[3] <= 24,
+            "expected transparent settings glass alpha <= 24 at MIN_OPACITY, got {}",
+            sidebar_bg[3]
+        );
+
+        let ghost_bar = ghost_renderer
+            .render_floating_premultiplied(
+                &PanelRenderFrame {
+                    text: "",
+                    shots: &shots,
+                    footer: &footer,
+                    activity: HudActivity::Idle,
+                    phase: 0.0,
+                    reveal: 1.0,
+                    view_mode: ViewMode::Solver,
+                    settings_pane: SettingsPane::General,
+                    settings: &ghost_settings_snapshot,
+                    menu_open: false,
+                    menu_reveal: 0.0,
+                    hover: None,
+                    saved_flash: false,
+                    copied_flash: false,
+                    toast_activity: None,
+                },
+                long_layout,
+                true,
+                None,
+            )
+            .expect("ghost floating overlay");
+        let bar_bg = ghost_bar.get_pixel(24, (long_layout.bar_y * 2 + 44) as u32);
+        assert!(
+            bar_bg[3] <= 24,
+            "expected transparent floating bar alpha <= 24 at MIN_OPACITY, got {}",
+            bar_bg[3]
         );
     }
 }

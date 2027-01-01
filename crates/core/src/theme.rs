@@ -291,10 +291,13 @@ pub fn draw_hex_glass_shell(
     fill.anti_alias = true;
     frame.fill_path(&shell, &fill);
 
+    // Scale border seal and top rim gently with body_alpha so low-opacity glass stays wispy.
+    let edge_scale = 0.35 + 0.65 * (f32::from(body_alpha) / 255.0);
+
     // 0.5pt dark hairline seal just around the edge so glass reads cleanly against white web pages.
     if let Some(seal_path) = inset_rect_path(rect, radius, -0.25) {
         let mut seal_paint = Paint::default();
-        seal_paint.set_color_rgba8(0, 0, 0, 108);
+        seal_paint.set_color_rgba8(0, 0, 0, (108.0 * edge_scale).round() as u8);
         seal_paint.anti_alias = true;
         frame.stroke_path(
             &seal_path,
@@ -309,7 +312,7 @@ pub fn draw_hex_glass_shell(
     // 0.5pt interior cool-white rim fading smoothly from top to bottom (0.38 -> 0.045 alpha).
     if let Some(rim_path) = inset_rect_path(rect, radius, 0.25) {
         let top_c = accent.unwrap_or([242, 247, 255]);
-        let top_a = if accent.is_some() { 112 } else { 96 };
+        let top_a = ((if accent.is_some() { 112.0 } else { 96.0 }) * edge_scale).round() as u8;
         let y0 = rect.y as f32;
         let y1 = y0 + rect.height as f32;
         if let Some(rim_shader) = LinearGradient::new(
@@ -320,8 +323,14 @@ pub fn draw_hex_glass_shell(
                     0.0,
                     SkiaColor::from_rgba8(top_c[0], top_c[1], top_c[2], top_a),
                 ),
-                GradientStop::new(0.35, SkiaColor::from_rgba8(242, 247, 255, 24)),
-                GradientStop::new(1.0, SkiaColor::from_rgba8(242, 247, 255, 11)),
+                GradientStop::new(
+                    0.35,
+                    SkiaColor::from_rgba8(242, 247, 255, (24.0 * edge_scale).round() as u8),
+                ),
+                GradientStop::new(
+                    1.0,
+                    SkiaColor::from_rgba8(242, 247, 255, (11.0 * edge_scale).round() as u8),
+                ),
             ],
             SpreadMode::Pad,
             Transform::identity(),

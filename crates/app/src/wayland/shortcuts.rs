@@ -22,6 +22,13 @@ pub(super) fn bindings(keys: &Hotkeys) -> Vec<PortalShortcut> {
         ("nav-up", "Navigate up", &keys.vim_up),
         ("nav-right", "Navigate right", &keys.vim_right),
         ("quit", "Quit Finalsight", &keys.quit),
+        (
+            "opacity-toggle",
+            "Toggle transparency",
+            &keys.toggle_opacity,
+        ),
+        ("opacity-dec", "Decrease opacity", &keys.opacity_dec),
+        ("opacity-inc", "Increase opacity", &keys.opacity_inc),
     ]
     .into_iter()
     .map(|(id, label, key)| PortalShortcut {
@@ -78,6 +85,10 @@ fn trigger(config: &str) -> Option<String> {
         "right" => "Right",
         "down" => "Down",
         "up" => "Up",
+        "minus" | "-" => "minus",
+        "equal" | "equals" | "=" | "plus" => "equal",
+        "leftbracket" | "lbracket" | "[" => "bracketleft",
+        "rightbracket" | "rbracket" | "]" => "bracketright",
         key if key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric() => key,
         _ => return None,
     });
@@ -140,5 +151,13 @@ mod tests {
             ("Capture shot", "Ctrl+Shift+Space".into())
         );
         assert_eq!(assigned.rows[1].1, "Unassigned");
+        assert_eq!(
+            trigger(&keys.opacity_dec).as_deref(),
+            Some("CTRL+SHIFT+minus")
+        );
+        assert_eq!(
+            trigger(&keys.opacity_inc).as_deref(),
+            Some("CTRL+SHIFT+equal")
+        );
     }
 }

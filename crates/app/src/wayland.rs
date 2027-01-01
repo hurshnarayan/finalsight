@@ -17,10 +17,11 @@ use finalsight_capture_wayland::{
     WaylandCapture,
 };
 use finalsight_core::{
-    encode_shot, hit_test_in, last_code_block, preview_hit_test, thumbnail_hit_in, AppendShot,
-    Capture, Config, Error, FooterStatus, HudActivity, Inference, InferenceEvent, MonitorId,
-    Overlay, PanelBox, PanelHit, PanelRenderFrame, PanelRenderer, PreviewHit, PreviewRenderer,
-    Result, SettingsPane, ShotBuffer, UiSettingsSnapshot, ViewMode,
+    encode_shot, hit_test_in, is_ghost_opacity, last_code_block, preview_hit_test, step_opacity,
+    thumbnail_hit_in, toggle_opacity, AppendShot, Capture, Config, Error, FooterStatus,
+    HudActivity, Inference, InferenceEvent, MonitorId, Overlay, PanelBox, PanelHit,
+    PanelRenderFrame, PanelRenderer, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer,
+    UiSettingsSnapshot, ViewMode, DEFAULT_FONT_SIZE, DEFAULT_OPACITY,
 };
 use finalsight_overlay_layer_shell::{
     calloop::{channel, generic::Generic, EventLoop, Interest, Mode, PostAction},
@@ -57,6 +58,9 @@ enum Action {
     Show,
     ToggleVisibility,
     ToggleClickThrough,
+    ToggleOpacity,
+    OpacityDec,
+    OpacityInc,
     DropLast,
     Reset,
     Scroll(f32),
@@ -84,6 +88,9 @@ impl Action {
             b"show" => Self::Show,
             b"hide" => Self::ToggleVisibility,
             b"click-through" => Self::ToggleClickThrough,
+            b"opacity-toggle" => Self::ToggleOpacity,
+            b"opacity-dec" => Self::OpacityDec,
+            b"opacity-inc" => Self::OpacityInc,
             b"drop-last" => Self::DropLast,
             b"reset" => Self::Reset,
             b"scroll-up" => Self::Scroll(-112.0),
@@ -679,6 +686,7 @@ struct Session {
     config: Config,
     config_path: PathBuf,
     prompt_path: PathBuf,
+    restore_opacity: f32,
     settings: UiSettingsSnapshot,
     shots: ShotBuffer,
     inference: Result<Inference>,
@@ -750,6 +758,11 @@ impl Session {
             }),
             hotkeys: config.hotkeys.clone(),
         };
+        let restore_opacity = if is_ghost_opacity(config.opacity) {
+            DEFAULT_OPACITY
+        } else {
+            config.opacity
+        };
         Ok(Self {
             overlay,
             floating,
@@ -761,6 +774,7 @@ impl Session {
             config,
             config_path,
             prompt_path,
+            restore_opacity,
             settings,
             shots,
             inference,
@@ -1161,6 +1175,25 @@ impl Session {
                         .set_click_through(self.click_through)?;
                 }
             }
+            Action::ToggleOpacity | Action::OpacityDec | Action::OpacityInc => {
+                let hit = match action {
+                    Action::ToggleOpacity => PanelHit::ToggleOpacity,
+                    Action::OpacityDec => PanelHit::OpacityDec,
+                    _ => PanelHit::OpacityInc,
+                };
+                match self.update_settings(hit) {
+                    Ok(()) => {
+                        let pct = (self.config.opacity * 100.0).round() as u32;
+                        let label = if is_ghost_opacity(self.config.opacity) {
+                            format!("Transparent · {pct}%")
+                        } else {
+                            format!("Opacity · {pct}%")
+                        };
+                        self.toast(label, HudActivity::Capturing);
+                    }
+                    Err(error) => self.set_error(error),
+                }
+            }
             Action::DropLast => {
                 if self.shots.drop_last(Instant::now()) {
                     self.after_edit();
@@ -1517,6 +1550,8 @@ impl Session {
             | PanelHit::ShotsInc
             | PanelHit::OpacityDec
             | PanelHit::OpacityInc
+            | PanelHit::ToggleOpacity
+            | PanelHit::ResetDefaults
             | PanelHit::FontDec
             | PanelHit::FontInc => match self.update_settings(hit) {
                 Ok(()) => {
@@ -1594,15 +1629,25 @@ impl Session {
             PanelHit::ShotsInc => stored.max_shots = (stored.max_shots + 1).min(10),
             PanelHit::FontDec => stored.font_size = (stored.font_size - 1.0).clamp(10.0, 24.0),
             PanelHit::FontInc => stored.font_size = (stored.font_size + 1.0).clamp(10.0, 24.0),
-            PanelHit::OpacityDec => {
-                stored.opacity =
-                    (((stored.opacity - 0.04) * 25.0).round() / 25.0).clamp(0.56, 0.96);
+            PanelHit::OpacityDec => stored.opacity = step_opacity(stored.opacity, -1),
+            PanelHit::OpacityInc => stored.opacity = step_opacity(stored.opacity, 1),
+            PanelHit::ToggleOpacity => {
+                stored.opacity = toggle_opacity(stored.opacity, &mut self.restore_opacity);
             }
-            PanelHit::OpacityInc => {
-                stored.opacity =
-                    (((stored.opacity + 0.04) * 25.0).round() / 25.0).clamp(0.56, 0.96);
+            PanelHit::ResetDefaults => {
+                stored.font_size = DEFAULT_FONT_SIZE;
+                stored.opacity = DEFAULT_OPACITY;
+                self.restore_opacity = DEFAULT_OPACITY;
+                if let Some(ui) = &mut self.floating {
+                    stored.cursor_cue = ui.cursor_available() || ui.prepare_cursor();
+                } else {
+                    stored.cursor_cue = true;
+                }
             }
             _ => return Ok(()),
+        }
+        if !is_ghost_opacity(stored.opacity) {
+            self.restore_opacity = stored.opacity;
         }
         stored.save(&self.config_path)?;
         stored.apply_env()?;
