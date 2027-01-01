@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use finalsight_core::{
-    floating_bar_rect_for, floating_hit_test_with_action, settings_window_hit_test,
+    floating_bar_rect_for, floating_hit_test_with_action, settings_window_hit_test_for,
     CursorCueRenderer, CursorCueStyle, FloatingBarAction, FloatingLayout, HudActivity, Overlay,
     PanelHit, PanelRenderFrame, PanelRenderer, Rect, Result, RgbaImage, SettingsPane, Spring,
     ViewMode, FLOAT_BAR_COMPACT_W, FLOAT_BAR_GAP, FLOAT_BAR_H, FLOAT_MENU_MIN_TRAY_H,
@@ -28,10 +28,16 @@ pub(super) struct FloatingUi {
     last_panel_upload: Option<Instant>,
     pointer: Option<GnomePointer>,
     cursor: Option<CursorCue>,
+    wayland_session: bool,
 }
 
 impl FloatingUi {
-    pub fn new(screen: (u32, u32), cursor_enabled: bool, pointer: Option<GnomePointer>) -> Self {
+    pub fn new(
+        screen: (u32, u32),
+        cursor_enabled: bool,
+        pointer: Option<GnomePointer>,
+        wayland_session: bool,
+    ) -> Self {
         Self {
             pane: None,
             menu_open: false,
@@ -47,6 +53,7 @@ impl FloatingUi {
             last_panel_upload: None,
             pointer,
             cursor: None,
+            wayland_session,
         }
     }
 
@@ -68,7 +75,7 @@ impl FloatingUi {
         has_answer: bool,
     ) -> Option<PanelHit> {
         if let Some(pane) = self.pane {
-            return settings_window_hit_test(pane, x, y);
+            return settings_window_hit_test_for(pane, true, x, y);
         }
         let layout = self.layout?;
         floating_hit_test_with_action(
@@ -357,7 +364,7 @@ impl FloatingUi {
         };
         let cursor = match &mut self.cursor {
             Some(cursor) => cursor,
-            slot => slot.insert(CursorCue::new()?),
+            slot => slot.insert(CursorCue::new(self.wayland_session)?),
         };
         cursor.draw(position, active, activity, error_label, self.phase, dt)
     }
@@ -377,9 +384,9 @@ struct CursorCue {
 }
 
 impl CursorCue {
-    fn new() -> Result<Self> {
+    fn new(wayland_session: bool) -> Result<Self> {
         Ok(Self {
-            window: XwaylandOverlay::connect()?,
+            window: XwaylandOverlay::connect_with("finalsight-cursor", wayland_session)?,
             renderer: CursorCueRenderer::new()?,
             x: Spring::at(0.0),
             y: Spring::at(0.0),

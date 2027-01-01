@@ -148,6 +148,7 @@ If GNOME leaves an action unassigned, or your version of GNOME does not offer sh
 | Ctrl+Shift+O | `finalsight-dev opacity-toggle` |
 | Ctrl+Shift+Minus | `finalsight-dev opacity-dec` |
 | Ctrl+Shift+Equal | `finalsight-dev opacity-inc` |
+| Ctrl+Shift+V | `finalsight-dev peek` |
 | Alt+Shift+X | `finalsight-dev hide` |
 | Ctrl+Alt+H | `finalsight-dev nav-left` |
 | Ctrl+Alt+J | `finalsight-dev nav-down` |

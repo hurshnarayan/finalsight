@@ -94,6 +94,9 @@ install-ubuntu:
     package="$(pwd -P)/dist/finalsight-dev_${version}_${architecture}.deb"
     echo 'Installing Finalsight Dev. Enter your Ubuntu password if APT asks.'
     sudo apt install --reinstall "$package"
+    if command -v gnome-extensions >/dev/null 2>&1; then
+        gnome-extensions enable finalsight-cursor@hurshnarayan.github.io >/dev/null 2>&1 || true
+    fi
     cat <<'STEPS'
 
     Finalsight Dev is installed.
@@ -105,9 +108,9 @@ install-ubuntu:
     4. Click Take Screenshot, choose a window or display, and click Share.
     5. Click Solve when your screenshots are ready. Use Copy for the generated code.
 
-    On GNOME 50, the cursor cue starts automatically when its setting is on.
-    If it is missing after the first install, sign out and back in once,
-    then open Finalsight Dev again so GNOME can load the bundled extension.
+    Finalsight enables its bundled GNOME stealth & cursor extension automatically.
+    If Settings -> Privacy warns that the extension is off after the first install,
+    sign out and back in once or click Fix extension inside Settings -> Privacy.
 
     If the bar is hidden or clicks pass through, open Finalsight Dev from the app menu.
     For help, run FINALSIGHT_MOCK=1 finalsight-dev --check in your Ubuntu desktop.

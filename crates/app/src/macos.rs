@@ -195,9 +195,11 @@ impl Session {
             font_size: self.config.font_size,
             opacity: self.config.opacity,
             log_to_disk: self.config.log_to_disk,
+            auto_hide_on_capture: self.config.auto_hide_on_capture,
             cursor_cue_enabled: self.cursor_cue_enabled,
             hover_notch_enabled: self.hover_notch_enabled,
             capture_capability: self.capture_capability.clone(),
+            gnome_stealth: None,
             hotkeys: self.config.hotkeys.clone(),
         }
     }
@@ -573,6 +575,7 @@ impl Session {
                 self.inference = Inference::new(&self.config, self.prompt_path.clone());
                 self.persist_config();
             }
+            PanelHit::ToggleAutoHideOnCapture | PanelHit::FixExtension => {}
             PanelHit::MenuQuit => {
                 self.hide_all();
                 request_quit(self.main);

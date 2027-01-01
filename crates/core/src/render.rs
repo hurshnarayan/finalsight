@@ -2960,9 +2960,11 @@ mod tests {
             font_size: 14.0,
             opacity: 0.82,
             log_to_disk: false,
+            auto_hide_on_capture: true,
             cursor_cue_enabled: true,
             hover_notch_enabled: false,
             capture_capability: "SCScreenshotManager available".into(),
+            gnome_stealth: None,
             hotkeys: Hotkeys::default(),
         }
     }

@@ -8,6 +8,7 @@ use tiny_skia::{
 use crate::config::Hotkeys;
 use crate::hud::{EAR_SIZE, EXPANDED_HEIGHT, EXPANDED_WIDTH};
 use crate::icons::{draw_icon, Icon};
+use crate::stealth::GnomeStealthState;
 use crate::theme::{
     draw_buffer_glyphs, draw_hairline, draw_hex_glass_shell, fill_rounded_rect, rect_path,
     set_scaled_metrics, set_scaled_size, stroke_rounded_rect, ui_attrs, Canvas, HEX_GLASS_CHIP,
@@ -223,6 +224,8 @@ pub enum PanelHit {
     ToggleHoverNotch,
     ResetDefaults,
     ToggleLogToDisk,
+    ToggleAutoHideOnCapture,
+    FixExtension,
     PasteApiKey,
     ClearApiKey,
     SetProviderOpenAi,
@@ -242,9 +245,11 @@ pub struct UiSettingsSnapshot {
     pub font_size: f32,
     pub opacity: f32,
     pub log_to_disk: bool,
+    pub auto_hide_on_capture: bool,
     pub cursor_cue_enabled: bool,
     pub hover_notch_enabled: bool,
     pub capture_capability: String,
+    pub gnome_stealth: Option<GnomeStealthState>,
     pub gnome_shortcuts: Option<GnomeShortcuts>,
     pub hotkeys: Hotkeys,
 }
@@ -960,7 +965,7 @@ fn draw_shortcuts_pane(
             .iter()
             .map(|(label, key)| (*label, key.as_str()))
             .collect::<Vec<_>>();
-        (&gnome_items, 27)
+        (&gnome_items, 26)
     } else {
         (&macos_items, 33)
     };
@@ -973,6 +978,7 @@ fn draw_shortcuts_pane(
             height: (items.len() as i32 * row_h) as u32,
         },
     );
+    let compact = row_h <= 28;
     for (i, (label, keys)) in items.iter().enumerate() {
         let ry = list_y + i as i32 * row_h;
         if i > 0 {
@@ -982,7 +988,7 @@ fn draw_shortcuts_pane(
             frame,
             Icon::Keyboard,
             (x + 16) as f32,
-            (ry + 10) as f32,
+            (ry + if compact { 7 } else { 10 }) as f32,
             13.0,
             [INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2], 210],
         );
@@ -993,7 +999,7 @@ fn draw_shortcuts_pane(
             Weight::MEDIUM,
             Rect {
                 x: x + 38,
-                y: ry + 9,
+                y: ry + if compact { 6 } else { 9 },
                 width: 170,
                 height: 16,
             },
@@ -1002,9 +1008,9 @@ fn draw_shortcuts_pane(
         let key_w = (keys.chars().count() as u32 * 6 + 22).clamp(64, 220);
         let cap = Rect {
             x: x + w as i32 - 16 - key_w as i32,
-            y: ry + 6,
+            y: ry + if compact { 3 } else { 6 },
             width: key_w,
-            height: 22,
+            height: if compact { 20 } else { 22 },
         };
         fill_rounded_rect(frame, cap, 6.0, KEYCAP_BG);
         tp.draw_mono(
@@ -1013,7 +1019,7 @@ fn draw_shortcuts_pane(
             10.0,
             Rect {
                 x: cap.x + 10,
-                y: cap.y + 4,
+                y: cap.y + if compact { 3 } else { 4 },
                 width: key_w.saturating_sub(16),
                 height: 14,
             },
@@ -1033,17 +1039,14 @@ fn draw_privacy_pane(
     let mut y = 84;
     draw_section_label(frame, tp, "Stealth & data", x, y);
     y += 20;
+    let is_gnome = cfg.gnome_stealth.is_some();
     draw_card(
         frame,
         Rect {
             x,
             y,
             width: w,
-            height: if cfg.gnome_shortcuts.is_some() {
-                98
-            } else {
-                148
-            },
+            height: if is_gnome { 245 } else { 148 },
         },
     );
     draw_fact_row(
@@ -1066,6 +1069,92 @@ fn draw_privacy_pane(
         (w - 32) as f32,
         DIVIDER,
     );
+    if let Some(stealth) = &cfg.gnome_stealth {
+        let status_row = Rect {
+            x,
+            y: y + 49,
+            width: w,
+            height: 48,
+        };
+        let summary = stealth.privacy_summary();
+        let needs_fix = stealth.needs_extension_fix();
+        draw_stealth_status_row(frame, tp, status_row, &summary, needs_fix, hover);
+        draw_hairline(
+            frame,
+            (x + 16) as f32,
+            (y + 97) as f32,
+            (w - 32) as f32,
+            DIVIDER,
+        );
+        let autohide_sub = format!(
+            "Hide overlay & cursor on monitor share (Peek: {})",
+            cfg.hotkeys.peek
+        );
+        draw_toggle_row(
+            frame,
+            tp,
+            Rect {
+                x,
+                y: y + 98,
+                width: w,
+                height: 48,
+            },
+            Icon::Shield,
+            "Auto-hide on share",
+            &autohide_sub,
+            cfg.auto_hide_on_capture,
+            hover,
+        );
+        draw_hairline(
+            frame,
+            (x + 16) as f32,
+            (y + 146) as f32,
+            (w - 32) as f32,
+            DIVIDER,
+        );
+        draw_fact_row(
+            frame,
+            tp,
+            Rect {
+                x,
+                y: y + 147,
+                width: w,
+                height: 48,
+            },
+            Icon::Layers,
+            "Alerts & focus",
+            "In-bar toast only · Nonactivating overlay",
+        );
+        draw_hairline(
+            frame,
+            (x + 16) as f32,
+            (y + 195) as f32,
+            (w - 32) as f32,
+            DIVIDER,
+        );
+        let session_note = if stealth.session == crate::GnomeSessionKind::X11 {
+            "X11 session · Layers 2 & 3 disabled"
+        } else if let Some(hint) = &stealth.repair_hint {
+            hint.as_str()
+        } else {
+            "Share a single window or 2nd monitor to stay visible"
+        };
+        draw_fact_row(
+            frame,
+            tp,
+            Rect {
+                x,
+                y: y + 196,
+                width: w,
+                height: 48,
+            },
+            Icon::Sliders,
+            "GNOME notes",
+            session_note,
+        );
+        return;
+    }
+
     draw_fact_row(
         frame,
         tp,
@@ -1077,11 +1166,7 @@ fn draw_privacy_pane(
         },
         Icon::Shield,
         "Focus & sharing",
-        if cfg.gnome_shortcuts.is_some() {
-            "Nonactivating · GNOME may record panel"
-        } else {
-            "Nonactivating · sharingType = none"
-        },
+        "Nonactivating · sharingType = none",
     );
     if cfg.gnome_shortcuts.is_some() {
         return;
@@ -1950,14 +2035,42 @@ pub fn floating_hit_test(
 
 /// Hit-test the dedicated Hex-style floating Settings window (`820 x 560`).
 pub fn settings_window_hit_test(pane: SettingsPane, x: f32, y: f32) -> Option<PanelHit> {
-    hit_test_in(
+    settings_window_hit_test_for(pane, false, x, y)
+}
+
+/// Hit-test the Settings window with GNOME-specific Privacy controls enabled when `gnome` is true.
+pub fn settings_window_hit_test_for(
+    pane: SettingsPane,
+    gnome: bool,
+    x: f32,
+    y: f32,
+) -> Option<PanelHit> {
+    let hit = hit_test_in(
         PanelBox::settings_window(),
         ViewMode::Settings,
         pane,
         false,
         x,
         y,
-    )
+    );
+    if gnome && pane == SettingsPane::Privacy {
+        let pbox = PanelBox::settings_window();
+        let px = pbox.panel_x() + 28;
+        let pw = (pbox.panel_w() - 56).max(200) as u32;
+        let status_row = Rect {
+            x: px,
+            y: 104 + 49,
+            width: pw,
+            height: 48,
+        };
+        if in_rect(privacy_fix_button_rect(status_row), x, y) {
+            return Some(PanelHit::FixExtension);
+        }
+        if hit == Some(PanelHit::ToggleLogToDisk) {
+            return Some(PanelHit::ToggleAutoHideOnCapture);
+        }
+    }
+    hit
 }
 
 fn settings_close_rect(pbox: PanelBox) -> Rect {
@@ -2366,6 +2479,101 @@ fn draw_provider_pill(
     );
 }
 
+fn privacy_fix_button_rect(row: Rect) -> Rect {
+    Rect {
+        x: row.x + row.width as i32 - 122,
+        y: row.y + 11,
+        width: 108,
+        height: 26,
+    }
+}
+
+fn draw_stealth_status_row(
+    frame: &mut Canvas,
+    tp: &mut TextPainter<'_>,
+    row: Rect,
+    summary: &str,
+    needs_fix: bool,
+    hover: Option<(f32, f32)>,
+) {
+    let icon_color = if needs_fix {
+        [232, 114, 118, 240]
+    } else {
+        [126, 212, 172, 235]
+    };
+    draw_icon(
+        frame,
+        if needs_fix {
+            Icon::AlertCircle
+        } else {
+            Icon::Shield
+        },
+        (row.x + 16) as f32,
+        (row.y + 16) as f32,
+        14.0,
+        icon_color,
+    );
+    tp.draw(
+        frame,
+        "Stealth",
+        12.0,
+        Weight::MEDIUM,
+        Rect {
+            x: row.x + 40,
+            y: row.y + 15,
+            width: 86,
+            height: 16,
+        },
+        Color::rgb(INK_SECONDARY[0], INK_SECONDARY[1], INK_SECONDARY[2]),
+    );
+    let text_right = if needs_fix {
+        privacy_fix_button_rect(row).x - 8
+    } else {
+        row.x + row.width as i32 - 16
+    };
+    let text_w = (text_right - (row.x + 132)).max(60) as u32;
+    tp.draw(
+        frame,
+        summary,
+        11.0,
+        Weight::MEDIUM,
+        Rect {
+            x: row.x + 132,
+            y: row.y + 15,
+            width: text_w,
+            height: 16,
+        },
+        if needs_fix {
+            Color::rgb(245, 138, 142)
+        } else {
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2])
+        },
+    );
+    if needs_fix {
+        let btn = privacy_fix_button_rect(row);
+        let bg = if contains(btn, hover) {
+            [232, 114, 118, 86]
+        } else {
+            [232, 114, 118, 52]
+        };
+        fill_rounded_rect(frame, btn, 7.0, bg);
+        stroke_rounded_rect(frame, btn, 7.0, 1.0, [232, 114, 118, 160]);
+        tp.draw(
+            frame,
+            "Fix extension",
+            11.0,
+            Weight::SEMIBOLD,
+            Rect {
+                x: btn.x + 14,
+                y: btn.y + 6,
+                width: btn.width.saturating_sub(20),
+                height: 15,
+            },
+            Color::rgb(INK_PRIMARY[0], INK_PRIMARY[1], INK_PRIMARY[2]),
+        );
+    }
+}
+
 fn paste_key_rect(row: Rect) -> Rect {
     Rect {
         x: row.x + row.width as i32 - 96,
@@ -2675,6 +2883,29 @@ mod tests {
                 reset_btn.y as f32 + 10.0,
             ),
             Some(PanelHit::ResetDefaults)
+        );
+        let fix_btn = privacy_fix_button_rect(Rect {
+            x: px,
+            y: 104 + 49,
+            width: pw,
+            height: 48,
+        });
+        assert_eq!(
+            settings_window_hit_test_for(
+                SettingsPane::Privacy,
+                true,
+                fix_btn.x as f32 + 10.0,
+                fix_btn.y as f32 + 10.0,
+            ),
+            Some(PanelHit::FixExtension)
+        );
+        assert_eq!(
+            settings_window_hit_test_for(SettingsPane::Privacy, true, px as f32 + 20.0, 215.0),
+            Some(PanelHit::ToggleAutoHideOnCapture)
+        );
+        assert_eq!(
+            settings_window_hit_test_for(SettingsPane::Privacy, false, px as f32 + 20.0, 215.0),
+            Some(PanelHit::ToggleLogToDisk)
         );
     }
 }

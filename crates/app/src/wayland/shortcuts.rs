@@ -29,6 +29,7 @@ pub(super) fn bindings(keys: &Hotkeys) -> Vec<PortalShortcut> {
         ),
         ("opacity-dec", "Decrease opacity", &keys.opacity_dec),
         ("opacity-inc", "Increase opacity", &keys.opacity_inc),
+        ("peek", "Peek during share", &keys.peek),
     ]
     .into_iter()
     .map(|(id, label, key)| PortalShortcut {
@@ -122,6 +123,8 @@ fn display_trigger(trigger: &str) -> String {
             "Return" => "Enter".into(),
             "space" => "Space".into(),
             "BackSpace" => "Backspace".into(),
+            "minus" => "-".into(),
+            "equal" => "=".into(),
             key if key.len() == 1 => key.to_ascii_uppercase(),
             key => key.to_owned(),
         };

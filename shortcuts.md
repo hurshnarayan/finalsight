@@ -14,6 +14,7 @@ On macOS, Ctrl is Control and the default Hide key uses Option. On Ubuntu GNOME,
 | Ctrl+Shift+O | Toggle between 10% transparent mode and your normal opacity | `hotkeys.toggleOpacity` |
 | Ctrl+Shift+Minus | Decrease glass opacity by 5% (down to 5%) | `hotkeys.opacityDec` |
 | Ctrl+Shift+Equal | Increase glass opacity by 5% (up to 100%) | `hotkeys.opacityInc` |
+| Ctrl+Shift+V | Peek overlay for 5 seconds during monitor share | `hotkeys.peek` |
 | Ctrl+Shift+A | Copy the most recent complete code block | `hotkeys.copy` |
 | Ctrl+Alt+H | Preview previous, Settings previous, or close the menu | `hotkeys.vimLeft` |
 | Ctrl+Alt+J | Preview next, Settings next, or scroll down | `hotkeys.vimDown` |
@@ -33,11 +34,12 @@ The Hide shortcut and the answer tray’s Hide button hide the bar, Preview, Set
 
 In click-through mode, pointer events reach the app underneath the solver. Use the shortcut again to restore scrolling and buttons.
 
-## Opacity and transparency
+## Opacity, transparency, and GNOME stealth
 
 - Press **Ctrl+Shift+O** (or toggle **Transparent mode** in **Settings → Appearance**) to flip between `10%` ultra-transparent stealth glass and your saved normal opacity (`82%` by default).
 - Press **Ctrl+Shift+Minus** to step glass opacity down by `5%` (down to `5%`) or **Ctrl+Shift+Equal** to step up by `5%` (up to `100%`). You can also use the **Glass opacity** `-` / `+` buttons or **Reset defaults** in **Settings → Appearance** to restore `14px` font, `82%` opacity, and cues.
-- For custom shortcuts or niri bindings, use `finalsight-dev opacity-toggle`, `finalsight-dev opacity-dec`, and `finalsight-dev opacity-inc`.
+- **GNOME 3-layer stealth (Settings → Privacy):** With the bundled GNOME Shell extension enabled, **Auto-hide on share** (on by default) hides both the bar and cursor cue when a full-monitor or uncertain share starts and restores them when it ends (`Layer 1`, Wayland + X11). Press **Ctrl+Shift+V** (`finalsight-dev peek`) during a share for a `5 s` peek. On GNOME Wayland, `Layer 2` keeps area shares and Print Screen screenshots clear without hiding, and optional `Layer 3` activates automatically if patched Mutter (`org.gnome.Mutter.CaptureExclusion`) is installed.
+- For custom shortcuts or niri bindings, use `finalsight-dev opacity-toggle`, `finalsight-dev opacity-dec`, `finalsight-dev opacity-inc`, and `finalsight-dev peek`.
 
 ## Customizing shortcuts
 

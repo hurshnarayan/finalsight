@@ -15,6 +15,7 @@ pub const GHOST_OPACITY: f32 = 0.10;
 pub const GHOST_THRESHOLD: f32 = 0.25;
 pub const DEFAULT_OPACITY: f32 = 0.82;
 pub const DEFAULT_FONT_SIZE: f32 = 14.0;
+pub const PEEK_DURATION_SECS: u32 = 5;
 
 pub fn is_ghost_opacity(opacity: f32) -> bool {
     opacity <= GHOST_THRESHOLD + 0.001
@@ -54,6 +55,7 @@ pub struct Config {
     pub mock: bool,
     pub log_to_disk: bool,
     pub cursor_cue: bool,
+    pub auto_hide_on_capture: bool,
     #[serde(skip)]
     manual_api_key: Option<String>,
 }
@@ -357,6 +359,7 @@ impl Default for Config {
             mock: false,
             log_to_disk: false,
             cursor_cue: true,
+            auto_hide_on_capture: true,
             manual_api_key: None,
         }
     }
@@ -375,6 +378,7 @@ pub struct Hotkeys {
     pub toggle_opacity: String,
     pub opacity_dec: String,
     pub opacity_inc: String,
+    pub peek: String,
     pub copy: String,
     pub quit: String,
     pub vim_left: String,
@@ -396,6 +400,7 @@ impl Default for Hotkeys {
             toggle_opacity: "Ctrl+Shift+O".into(),
             opacity_dec: "Ctrl+Shift+Minus".into(),
             opacity_inc: "Ctrl+Shift+Equal".into(),
+            peek: "Ctrl+Shift+V".into(),
             copy: "Ctrl+Shift+A".into(),
             quit: "Ctrl+Shift+Q".into(),
             vim_left: "Ctrl+Alt+H".into(),

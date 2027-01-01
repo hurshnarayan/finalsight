@@ -3,6 +3,7 @@
 #![cfg(target_os = "linux")]
 
 mod cursor;
+mod stealth;
 
 use std::os::fd::{AsFd, OwnedFd};
 
@@ -19,6 +20,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
 pub use cursor::GnomePointer;
+pub use stealth::{repair_gnome_extension, GnomeStealthClient, Layer3Exclusion};
 
 pub enum PointerInput {
     Click(f32, f32),
@@ -44,6 +46,10 @@ pub struct XwaylandOverlay {
 
 impl XwaylandOverlay {
     pub fn connect() -> Result<Self> {
+        Self::connect_with("finalsight-overlay", false)
+    }
+
+    pub fn connect_with(wm_instance: &str, exclude_from_capture: bool) -> Result<Self> {
         let (conn, screen_index) = x11rb::connect(None).map_err(x11_error)?;
         let screen = &conn.setup().roots[screen_index];
         let root = screen.root;
@@ -147,6 +153,56 @@ impl XwaylandOverlay {
         .map_err(x11_error)?
         .check()
         .map_err(x11_error)?;
+        // Set WM_CLASS & _NET_WM_PID so the GNOME extension can match both overlay and cursor actors.
+        let mut wm_class = Vec::with_capacity(wm_instance.len() + b"Finalsight".len() + 2);
+        wm_class.extend_from_slice(wm_instance.as_bytes());
+        wm_class.push(0);
+        wm_class.extend_from_slice(b"Finalsight");
+        wm_class.push(0);
+        conn.change_property8(
+            xproto::PropMode::REPLACE,
+            window,
+            xproto::AtomEnum::WM_CLASS,
+            xproto::AtomEnum::STRING,
+            &wm_class,
+        )
+        .map_err(x11_error)?
+        .check()
+        .map_err(x11_error)?;
+        let pid_atom = conn
+            .intern_atom(false, b"_NET_WM_PID")
+            .map_err(x11_error)?
+            .reply()
+            .map_err(x11_error)?
+            .atom;
+        conn.change_property32(
+            xproto::PropMode::REPLACE,
+            window,
+            pid_atom,
+            xproto::AtomEnum::CARDINAL,
+            &[std::process::id()],
+        )
+        .map_err(x11_error)?
+        .check()
+        .map_err(x11_error)?;
+        if exclude_from_capture {
+            let exclude_atom = conn
+                .intern_atom(false, b"_MUTTER_EXCLUDE_FROM_CAPTURE")
+                .map_err(x11_error)?
+                .reply()
+                .map_err(x11_error)?
+                .atom;
+            conn.change_property32(
+                xproto::PropMode::REPLACE,
+                window,
+                exclude_atom,
+                xproto::AtomEnum::CARDINAL,
+                &[1],
+            )
+            .map_err(x11_error)?
+            .check()
+            .map_err(x11_error)?;
+        }
         // Install the empty input shape before the first map so pointer clicks always go through.
         conn.shape_rectangles(
             shape::SO::SET,

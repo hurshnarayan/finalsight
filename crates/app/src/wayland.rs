@@ -18,16 +18,20 @@ use finalsight_capture_wayland::{
 };
 use finalsight_core::{
     encode_shot, hit_test_in, is_ghost_opacity, last_code_block, preview_hit_test, step_opacity,
-    thumbnail_hit_in, toggle_opacity, AppendShot, Capture, Config, Error, FooterStatus,
-    HudActivity, Inference, InferenceEvent, MonitorId, Overlay, PanelBox, PanelHit,
-    PanelRenderFrame, PanelRenderer, PreviewHit, PreviewRenderer, Result, SettingsPane, ShotBuffer,
-    UiSettingsSnapshot, ViewMode, DEFAULT_FONT_SIZE, DEFAULT_OPACITY,
+    thumbnail_hit_in, toggle_opacity, AppendShot, Capture, CaptureKind, Config, Error,
+    FooterStatus, GnomeSessionKind, GnomeStealthState, HudActivity, Inference, InferenceEvent,
+    MonitorId, Overlay, PanelBox, PanelHit, PanelRenderFrame, PanelRenderer, PreviewHit,
+    PreviewRenderer, Result, SettingsPane, ShotBuffer, UiSettingsSnapshot, ViewMode,
+    DEFAULT_FONT_SIZE, DEFAULT_OPACITY, PEEK_DURATION_SECS,
 };
 use finalsight_overlay_layer_shell::{
     calloop::{channel, generic::Generic, EventLoop, Interest, Mode, PostAction},
     PointerInput, WaylandOverlay, WaylandSource,
 };
-use finalsight_overlay_x11::{GnomePointer, PointerInput as XPointerInput, XwaylandOverlay};
+use finalsight_overlay_x11::{
+    repair_gnome_extension, GnomePointer, GnomeStealthClient, Layer3Exclusion,
+    PointerInput as XPointerInput, XwaylandOverlay,
+};
 
 use self::{control::ControlSocket, floating::FloatingUi};
 
@@ -61,6 +65,7 @@ enum Action {
     ToggleOpacity,
     OpacityDec,
     OpacityInc,
+    Peek,
     DropLast,
     Reset,
     Scroll(f32),
@@ -91,6 +96,7 @@ impl Action {
             b"opacity-toggle" => Self::ToggleOpacity,
             b"opacity-dec" => Self::OpacityDec,
             b"opacity-inc" => Self::OpacityInc,
+            b"peek" => Self::Peek,
             b"drop-last" => Self::DropLast,
             b"reset" => Self::Reset,
             b"scroll-up" => Self::Scroll(-112.0),
@@ -335,13 +341,93 @@ impl CaptureSession {
     }
 }
 
-fn is_gnome_wayland() -> bool {
-    std::env::var_os("WAYLAND_DISPLAY").is_some()
-        && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
-            desktop
-                .split(':')
-                .any(|part| part.eq_ignore_ascii_case("gnome"))
-        })
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum DesktopSession {
+    GnomeWayland,
+    GnomeX11,
+    Niri,
+}
+
+fn detect_desktop_session() -> DesktopSession {
+    let is_gnome = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+        desktop
+            .split(':')
+            .any(|part| part.eq_ignore_ascii_case("gnome"))
+    });
+    if !is_gnome {
+        return DesktopSession::Niri;
+    }
+    let session_type = std::env::var("XDG_SESSION_TYPE")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if session_type == "x11"
+        || (std::env::var_os("WAYLAND_DISPLAY").is_none() && std::env::var_os("DISPLAY").is_some())
+    {
+        DesktopSession::GnomeX11
+    } else {
+        DesktopSession::GnomeWayland
+    }
+}
+
+struct GnomeStealthRuntime {
+    session: GnomeSessionKind,
+    layer3: Layer3Exclusion,
+    client: Option<GnomeStealthClient>,
+    repair_hint: Option<String>,
+}
+
+impl GnomeStealthRuntime {
+    fn connect(session: GnomeSessionKind, config: &Config) -> Self {
+        let layer3 = Layer3Exclusion::probe(session);
+        let mut runtime = Self {
+            session,
+            layer3,
+            client: None,
+            repair_hint: None,
+        };
+        runtime.reconnect(config);
+        runtime
+    }
+
+    fn reconnect(&mut self, config: &Config) {
+        self.client = GnomeStealthClient::connect(self.session);
+        if let Some(client) = &self.client {
+            let enable_l2 = self.session == GnomeSessionKind::Wayland;
+            client.register_client("Finalsight", enable_l2);
+            client.set_auto_hide(config.auto_hide_on_capture);
+            client.set_layer3_active(self.layer3.is_effective());
+        }
+    }
+
+    fn query(&mut self, config: &Config) -> GnomeStealthState {
+        if self.client.is_none() {
+            self.reconnect(config);
+        }
+        match &self.client {
+            Some(client) => {
+                let state = client.query_state(
+                    config.auto_hide_on_capture,
+                    self.layer3.is_effective(),
+                    self.repair_hint.clone(),
+                );
+                if !state.extension_running {
+                    self.client = None;
+                }
+                state
+            }
+            None => GnomeStealthState {
+                session: self.session,
+                extension_running: false,
+                auto_hide_enabled: config.auto_hide_on_capture,
+                layer2_active: false,
+                layer3_effective: self.layer3.is_effective(),
+                capture_kind: CaptureKind::None,
+                hidden: false,
+                peeking: false,
+                repair_hint: self.repair_hint.clone(),
+            },
+        }
+    }
 }
 
 fn gnome_cursor(cursor_enabled: bool) -> Option<GnomePointer> {
@@ -367,76 +453,54 @@ fn gnome_cursor(cursor_enabled: bool) -> Option<GnomePointer> {
         {
             return None;
         }
-
-        // Shell owns the enabled-extension list and only enables known extensions.
-        let enabled = Command::new("/usr/bin/gdbus")
-            .args([
-                "call",
-                "--session",
-                "--timeout",
-                "2",
-                "--dest",
-                "org.gnome.Shell.Extensions",
-                "--object-path",
-                "/org/gnome/Shell/Extensions",
-                "--method",
-                "org.gnome.Shell.Extensions.EnableExtension",
-                CURSOR_EXTENSION,
-            ])
-            .stderr(Stdio::null())
-            .output()
-            .ok()?;
-        if !enabled.status.success() || enabled.stdout.trim_ascii() != b"(true,)" {
-            return None;
-        }
-
-        // Extension initialization can finish after EnableExtension returns.
-        let ready = Command::new("/usr/bin/gdbus")
-            .args([
-                "wait",
-                "--session",
-                "--timeout",
-                "2",
-                "io.github.hurshnarayan.Finalsight.Cursor",
-            ])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status()
-            .ok()?;
-        if !ready.success() {
-            return None;
-        }
+        repair_gnome_extension(false).ok().filter(|&ok| ok)?;
         GnomePointer::connect()
     })
 }
 
 pub fn run(config: Config, check: bool, show_on_start: bool) -> Result<()> {
-    if is_gnome_wayland() {
-        let overlay = XwaylandOverlay::connect()?;
-        println!("backend: GNOME Wayland (experimental)");
-        println!("overlay: nonactivating XWayland floating bar with optional click-through");
-        println!("capture: GNOME ScreenCast portal + one PipeWire frame per capture");
-        if check {
-            if GnomePointer::connect().is_some() {
-                println!("cursor cue: GNOME Shell pointer tracking available");
+    match detect_desktop_session() {
+        DesktopSession::GnomeWayland | DesktopSession::GnomeX11 => {
+            let session_kind = if detect_desktop_session() == DesktopSession::GnomeX11 {
+                GnomeSessionKind::X11
             } else {
-                println!("cursor cue: Finalsight Cursor GNOME Shell extension inactive");
+                GnomeSessionKind::Wayland
+            };
+            let wayland_session = session_kind == GnomeSessionKind::Wayland;
+            let mut stealth = GnomeStealthRuntime::connect(session_kind, &config);
+            let overlay = XwaylandOverlay::connect_with("finalsight-overlay", wayland_session)?;
+            let state = stealth.query(&config);
+
+            println!("backend: {} (experimental)", session_kind.title());
+            println!(
+                "overlay: nonactivating X11/XWayland floating bar with optional click-through"
+            );
+            println!("capture: GNOME ScreenCast portal + one PipeWire frame per capture");
+            for line in state.check_lines() {
+                println!("{line}");
             }
-            match PortalShortcuts::probe() {
-                Ok(()) => println!("hotkeys: GNOME GlobalShortcuts portal"),
-                Err(error) => println!("hotkeys: use GNOME custom shortcuts ({error})"),
+            if check {
+                if GnomePointer::connect().is_some() {
+                    println!("cursor cue: GNOME Shell pointer tracking available");
+                } else {
+                    println!("cursor cue: Finalsight Cursor & Stealth extension inactive");
+                }
+                match PortalShortcuts::probe() {
+                    Ok(()) => println!("hotkeys: GNOME GlobalShortcuts portal"),
+                    Err(error) => println!("hotkeys: use GNOME custom shortcuts ({error})"),
+                }
+                return PortalCapture::probe().map(|_| ());
             }
-            return PortalCapture::probe().map(|_| ());
+            run_desktop(
+                config,
+                DesktopOverlay::Gnome(Box::new(overlay)),
+                Some(stealth),
+                None,
+                CaptureBackend::Portal,
+                show_on_start,
+            )
         }
-        run_desktop(
-            config,
-            DesktopOverlay::Gnome(Box::new(overlay)),
-            None,
-            CaptureBackend::Portal,
-            show_on_start,
-        )
-    } else {
-        run_niri(config, check, show_on_start)
+        DesktopSession::Niri => run_niri(config, check, show_on_start),
     }
 }
 
@@ -469,6 +533,7 @@ fn run_niri(config: Config, check: bool, show_on_start: bool) -> Result<()> {
     run_desktop(
         config,
         DesktopOverlay::Niri(Box::new(overlay)),
+        None,
         Some(source),
         CaptureBackend::Grim(capture?, monitor),
         show_on_start,
@@ -478,6 +543,7 @@ fn run_niri(config: Config, check: bool, show_on_start: bool) -> Result<()> {
 fn run_desktop(
     config: Config,
     overlay: DesktopOverlay,
+    stealth: Option<GnomeStealthRuntime>,
     source: Option<WaylandSource<WaylandOverlay>>,
     capture: CaptureBackend,
     show_on_start: bool,
@@ -585,6 +651,7 @@ fn run_desktop(
         config_path,
         prompt_path,
         overlay,
+        stealth,
         send_capture,
         send_event,
     );
@@ -677,6 +744,7 @@ fn drive(loop_: &mut EventLoop<Session>, session: &mut Session) -> Result<()> {
 
 struct Session {
     overlay: DesktopOverlay,
+    stealth: Option<GnomeStealthRuntime>,
     floating: Option<FloatingUi>,
     renderer: PanelRenderer,
     preview: PreviewRenderer,
@@ -714,6 +782,7 @@ impl Session {
         config_path: PathBuf,
         prompt_path: PathBuf,
         overlay: DesktopOverlay,
+        mut stealth: Option<GnomeStealthRuntime>,
         send_capture: SyncSender<CaptureRequest>,
         send_event: channel::Sender<Event>,
     ) -> Result<Self> {
@@ -721,14 +790,23 @@ impl Session {
         renderer.set_viewport(WIDTH, HEIGHT, true);
         let shots = ShotBuffer::new(config.max_shots)?;
         let inference = Inference::new(&config, prompt_path.clone());
+        let pointer = if stealth.is_some() {
+            gnome_cursor(config.cursor_cue)
+        } else {
+            None
+        };
         let floating = match &overlay {
             DesktopOverlay::Gnome(overlay) => Some(FloatingUi::new(
                 overlay.screen_size()?,
                 config.cursor_cue,
-                gnome_cursor(config.cursor_cue),
+                pointer,
+                stealth
+                    .as_ref()
+                    .is_some_and(|s| s.session == GnomeSessionKind::Wayland),
             )),
             DesktopOverlay::Niri(_) => None,
         };
+        let gnome_stealth = stealth.as_mut().map(|s| s.query(&config));
         let settings = UiSettingsSnapshot {
             model: if config.mock {
                 "Mock".into()
@@ -744,6 +822,7 @@ impl Session {
             font_size: config.font_size,
             opacity: config.opacity,
             log_to_disk: false,
+            auto_hide_on_capture: config.auto_hide_on_capture,
             cursor_cue_enabled: floating.as_ref().is_some_and(FloatingUi::cursor_available)
                 && config.cursor_cue,
             hover_notch_enabled: false,
@@ -753,6 +832,7 @@ impl Session {
                 "grim"
             }
             .into(),
+            gnome_stealth,
             gnome_shortcuts: floating.is_some().then(|| {
                 shortcuts::display(&config.hotkeys, "Waiting for GNOME · suggested keys", None)
             }),
@@ -765,6 +845,7 @@ impl Session {
         };
         Ok(Self {
             overlay,
+            stealth,
             floating,
             renderer,
             preview: PreviewRenderer::new()?,
@@ -969,6 +1050,17 @@ impl Session {
                 match result {
                     Ok(includes_panel) => {
                         self.portal_source = Some(includes_panel);
+                        if let Some(stealth) = &mut self.stealth {
+                            if let Some(client) = &stealth.client {
+                                let hint = if includes_panel {
+                                    CaptureKind::Monitor
+                                } else {
+                                    CaptureKind::Window
+                                };
+                                client.set_capture_kind_hint(hint);
+                            }
+                            self.settings.gnome_stealth = Some(stealth.query(&self.config));
+                        }
                         if let Some(revision) = capture_after {
                             if revision == self.capture_revision {
                                 self.request_frame()?;
@@ -1192,6 +1284,26 @@ impl Session {
                         self.toast(label, HudActivity::Capturing);
                     }
                     Err(error) => self.set_error(error),
+                }
+            }
+            Action::Peek => {
+                if let Some(stealth) = &mut self.stealth {
+                    let state = stealth.query(&self.config);
+                    if !state.extension_running {
+                        self.toast("Extension off — enable in Privacy", HudActivity::Error);
+                    } else if let Some(true) = stealth
+                        .client
+                        .as_ref()
+                        .and_then(|c| c.peek(PEEK_DURATION_SECS))
+                    {
+                        self.toast(
+                            format!("Peek · {PEEK_DURATION_SECS}s"),
+                            HudActivity::Capturing,
+                        );
+                    } else {
+                        self.toast("Peek only works while sharing", HudActivity::Idle);
+                    }
+                    self.settings.gnome_stealth = Some(stealth.query(&self.config));
                 }
             }
             Action::DropLast => {
@@ -1511,12 +1623,20 @@ impl Session {
                 ui.toast = None;
                 ui.pane = Some(self.settings_pane);
                 self.hover = None;
+                if let Some(stealth) = &mut self.stealth {
+                    self.settings.gnome_stealth = Some(stealth.query(&self.config));
+                }
             }
             PanelHit::CloseSettings => self.open_solver(),
             PanelHit::SettingsTab(pane) => {
                 self.settings_pane = pane;
                 ui.pane = Some(pane);
                 self.hover = None;
+                if pane == SettingsPane::Privacy {
+                    if let Some(stealth) = &mut self.stealth {
+                        self.settings.gnome_stealth = Some(stealth.query(&self.config));
+                    }
+                }
             }
             PanelHit::ToggleMenu => ui.menu_open = !ui.menu_open,
             PanelHit::DismissMenu => ui.menu_open = false,
@@ -1540,12 +1660,42 @@ impl Session {
                     }
                 }
             }
+            PanelHit::FixExtension => match repair_gnome_extension(true) {
+                Ok(true) => {
+                    if let Some(stealth) = &mut self.stealth {
+                        stealth.repair_hint = None;
+                        stealth.reconnect(&self.config);
+                        self.settings.gnome_stealth = Some(stealth.query(&self.config));
+                    }
+                    if let Some(ui) = &mut self.floating {
+                        let ok = ui.prepare_cursor();
+                        self.settings.cursor_cue_enabled = ok && self.config.cursor_cue;
+                    }
+                    self.toast("Stealth extension active", HudActivity::Done);
+                }
+                Ok(false) => {
+                    let msg = "Log out and back in once so GNOME loads the extension.".to_string();
+                    if let Some(stealth) = &mut self.stealth {
+                        stealth.repair_hint = Some(msg.clone());
+                        self.settings.gnome_stealth = Some(stealth.query(&self.config));
+                    }
+                    self.settings_feedback(msg);
+                }
+                Err(msg) => {
+                    if let Some(stealth) = &mut self.stealth {
+                        stealth.repair_hint = Some(msg.clone());
+                        self.settings.gnome_stealth = Some(stealth.query(&self.config));
+                    }
+                    self.settings_feedback(msg);
+                }
+            },
             PanelHit::ToggleMock
             | PanelHit::MenuMock
             | PanelHit::SetProviderOpenAi
             | PanelHit::SetProviderGemini
             | PanelHit::ToggleCursorCue
             | PanelHit::MenuCursorCue
+            | PanelHit::ToggleAutoHideOnCapture
             | PanelHit::ShotsDec
             | PanelHit::ShotsInc
             | PanelHit::OpacityDec
@@ -1625,6 +1775,9 @@ impl Session {
                     ));
                 }
             }
+            PanelHit::ToggleAutoHideOnCapture => {
+                stored.auto_hide_on_capture = !stored.auto_hide_on_capture;
+            }
             PanelHit::ShotsDec => stored.max_shots = stored.max_shots.saturating_sub(1).max(1),
             PanelHit::ShotsInc => stored.max_shots = (stored.max_shots + 1).min(10),
             PanelHit::FontDec => stored.font_size = (stored.font_size - 1.0).clamp(10.0, 24.0),
@@ -1667,6 +1820,13 @@ impl Session {
         if let Some(ui) = &mut self.floating {
             ui.cursor_enabled = stored.cursor_cue;
             self.settings.cursor_cue_enabled = ui.cursor_available() && stored.cursor_cue;
+        }
+        self.settings.auto_hide_on_capture = stored.auto_hide_on_capture;
+        if let Some(stealth) = &mut self.stealth {
+            if let Some(client) = &stealth.client {
+                client.set_auto_hide(stored.auto_hide_on_capture);
+            }
+            self.settings.gnome_stealth = Some(stealth.query(&stored));
         }
         self.settings.endpoint_host = stored.endpoint_host();
         self.settings.model = if stored.mock {
