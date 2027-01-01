@@ -2,14 +2,49 @@
 
 ## Version and authorization
 
-`[workspace.package].version` in `Cargo.toml` is the version source. Bundles, executable metadata, manifests, `--version`, Settings footer text and release notes must read from or agree with it. During 0.x, a patch preserves compatibility and a minor may change it with documented migration steps.
+`[workspace.package].version` in `Cargo.toml` is the single version source. Bundles, executable metadata, manifests, `--version`, Settings footer text and release notes must read from or agree with it. During 0.x, a patch preserves compatibility and a minor may change it with documented migration steps; `MAJOR` breaks compatibility.
 
-- **Dev & experimental builds/releases (`vx.x.x-dev` / `vx.x.x-dev.N`):** All unreleased builds, dev builds, and experimental test releases MUST carry the `-dev` prerelease identifier (`MAJOR.MINOR.PATCH-dev` in `Cargo.toml`, e.g., `0.1.0-dev`; `v0.1.0-dev`, then `v0.1.0-dev.2`, `v0.1.0-dev.3` for sequential dev cuts on GitHub before a stable release). The experimental Wayland track uses `v0.2.0-dev` / `v0.2.0-dev.N` (no separate `-exp` suffix). Never tag, label, or package a `-dev` build as bare `vx.x.x`.
-- **Stable releases (`vx.x.x` only):** Reserve bare `vMAJOR.MINOR.PATCH` tags and non-`-dev` `Cargo.toml` versions (for example `0.1.0` / `v0.1.0`) strictly for approved releases that pass all release gates. Remove `-dev` only as part of an approved stable release step.
+- **Dev & experimental builds/releases (`vx.x.x-dev` / `vx.x.x-dev.N`):** All unreleased builds, debug builds, and experimental test releases MUST carry the `-dev` prerelease identifier (`MAJOR.MINOR.PATCH-dev` in `Cargo.toml`, e.g., `0.1.0-dev`; `v0.1.0-dev`, then `v0.1.0-dev.2`, `v0.1.0-dev.3` for sequential dev cuts on GitHub before a stable release). The experimental Wayland track uses `v0.2.0-dev` / `v0.2.0-dev.N` (no separate `-exp` suffix). Never tag, label, or package a `-dev` build as bare `vx.x.x`.
+- **Stable public releases (`vx.x.x` only):** Reserve bare `vMAJOR.MINOR.PATCH` tags and non-`-dev` `Cargo.toml` versions (for example `0.1.0` / `v0.1.0`) strictly for approved releases that pass all release gates. Remove `-dev` only as part of an approved stable release step.
 
-Keep changes under Unreleased until publication. Move the released entries into a dated section, write `docs/releases/<version>.md`, and update `RELEASE_NOTES.md` when a release is approved. Version changes, tags, signing distribution builds, publication, installation and stable merges require the applicable user authorization.
+## Changelog vs. release notes
 
-The [Git authorization and authorship rules](AGENTS.md#git-authorization-and-authorship) apply to release work. Get separate approval for version changes, staging, commits, tags, branch operations, pushes and publication. A tagged or signed build can be recommended for release once it passes the gates. Publication needs its own approval. Preserve human authorship, required third-party credit and the user's identity and signing settings.
+- **`CHANGELOG.md` (technical record):** Preserve complete version history and maintain `[Unreleased]` at the top for every meaningful engineering change (features, bug fixes, capture/inference improvements, measurements, and known limitations) written in clear, plain English.
+- **`RELEASE_NOTES.md` (user-facing):** Write short, plain-English notes focused on tangible user benefits. Never include source file paths, internal symbol names, or debug jargon in `RELEASE_NOTES.md`.
+
+## When to recommend a release (and when not to)
+
+- **Do NOT recommend a public release** after every individual commit, single routine bug fix, internal refactor, documentation edit, or maintenance task. Continue accumulating verified work under `[Unreleased]` in `CHANGELOG.md`.
+- **Recommend a public (`vx.x.x`) release ONLY when** one or more of the following hold and the release gates can pass:
+  - A significant milestone or user-facing feature track is complete and verified.
+  - A substantial improvement in capture reliability, accuracy, latency, or resource usage is verified.
+  - Enough smaller verified fixes and improvements have accumulated to provide meaningful user value.
+  - A critical reliability, compatibility, or security bug requires a timely patch release.
+- **Developer/experimental pre-releases (`vx.x.x-dev.N` via `just package-dev`):** May be recommended or cut when explicit desktop testing is needed across builds, keeping `-dev` intact.
+
+## Release candidate assessment & authorization
+
+At substantial milestones, include a concise **Release candidate assessment**:
+- **Release recommended:** `YES` or `NO`
+- **Current / Suggested version:**
+- **Reason:**
+- **Most significant user-facing improvements:**
+- **Remaining release blockers & unverified checks:**
+
+Only prepare a final versioned release after explicit user authorization:
+1. Confirm the approved version number and remove `-dev` in `Cargo.toml` (only on explicit approval).
+2. Move `[Unreleased]` entries in `CHANGELOG.md` into the dated version section, finalize plain-English `RELEASE_NOTES.md`, and write `docs/releases/<version>.md`.
+3. Run all release gates (`just fmt-check check lint test smoke smoke-inference smoke-macos accept docs`) and `just verify-stable` (`scripts/verify_stable_release.sh`).
+4. Obtain separate approval for staging, committing, tagging, pushing, and publishing per [AGENTS.md](AGENTS.md#git-authorization-and-authorship).
+
+## Build-configuration isolation (developer vs. public)
+
+Developer and experimental paths must be separated at compile/build time (`crates/core/src/build_info.rs` `IS_DEV_BUILD` / `CHANNEL`), never via disabled-by-default runtime toggles alone:
+- Public stable builds (`just build` on a non-`-dev` `Cargo.toml` without `experimental`) compile with `IS_DEV_BUILD = false` (`CHANNEL = "stable"`).
+- Debug (`cargo run`), `-dev` prerelease (`0.1.0-dev`), and `experimental` (`--features lens/experimental`) builds compile with `IS_DEV_BUILD = true` (`CHANNEL = "dev"` or `"experimental"`).
+- `just verify-stable` runs [scripts/verify_stable_release.sh](scripts/verify_stable_release.sh) to reject `-dev` versions, `(dev)` / `(experimental)` channels, and `Dev` / `Experimental` bundle identities.
+
+The [Git authorization and authorship rules](AGENTS.md#git-authorization-and-authorship) apply to release work. Get separate approval for version changes, staging, commits, pushing, branch operations, tags and publication. Preserve human authorship, required third-party credit and the user's identity and signing settings.
 
 ## Release gates
 
