@@ -8,17 +8,22 @@ mise exec -- just run --check
 
 lens is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. On macOS, it buffers captures in memory and streams a response to a scrollable panel. Experimental Wayland follows macOS, and the X11 crates are placeholders. Full desktop acceptance is pending.
 
-## Fast install (no `git clone`)
+## Fast install (Homebrew or direct download — no `git clone`)
 
-Skip `git pull` and Cargo builds on Apple Silicon Macs by grabbing the latest macOS `-dev` pre-release directly from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
+Install via Homebrew on Apple Silicon Macs:
+
+```sh
+brew install hurshnarayan/tap/finalsight-dev
+lens --check && lens
+```
+
+Or download and unpack the tarball directly from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
 
 ```sh
 curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.3/lens-0.1.0-dev.3-aarch64-apple-darwin.tar.gz | tar -xz
 cd lens-0.1.0-dev.3-aarch64-apple-darwin
 ./lens --check && ./lens
 ```
-
-> Direct `brew install` needs a dedicated `hurshnarayan/homebrew-tap` repo (`RELEASE_POLICY.md`), so until that tap is published, the `curl` / `gh release download` command above is the fastest zero-build install.
 
 ## The LLM way (let an AI agent set it up for you)
 

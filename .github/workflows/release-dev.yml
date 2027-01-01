@@ -1,0 +1,67 @@
+name: Build and Upload macOS Dev Release
+
+on:
+  push:
+    tags:
+      - 'v*-dev*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and attach macOS artifacts to (leave empty for branch HEAD)
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-14
+    steps:
+      - name: Check out target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          components: rustfmt, clippy
+
+      - name: Set up just
+        uses: taiki-e/install-action@just
+        with:
+          tool: just@1.59.0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Run formatting, lint, tests, and smoke checks
+        run: |
+          just fmt-check
+          just check
+          just lint
+          just test
+          just smoke
+          just smoke-inference
+          just docs
+          just run --check
+
+      - name: Build macOS release archives
+        run: just package-dev
+
+      - name: Upload release assets to GitHub
+        if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag != '' && inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt
+          else
+            gh release create "$TAG" --prerelease --title "Lens $TAG (macOS Pre-release)" --generate-notes dist/*.tar.gz dist/*.zip dist/SHA256SUMS.txt
+          fi
