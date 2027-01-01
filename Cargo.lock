@@ -287,7 +287,7 @@ dependencies = [
 
 [[package]]
 name = "finalsight"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "dispatch2",
  "finalsight-capture-mac",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "finalsight-capture-mac"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "block2",
  "dispatch2",
@@ -318,7 +318,7 @@ dependencies = [
 
 [[package]]
 name = "finalsight-capture-wayland"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "finalsight-core",
  "image",
@@ -326,11 +326,11 @@ dependencies = [
 
 [[package]]
 name = "finalsight-capture-x11"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 
 [[package]]
 name = "finalsight-core"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "base64",
  "cosmic-text",
@@ -344,7 +344,7 @@ dependencies = [
 
 [[package]]
 name = "finalsight-overlay-layer-shell"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "arboard",
  "finalsight-core",
@@ -353,7 +353,7 @@ dependencies = [
 
 [[package]]
 name = "finalsight-overlay-mac"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "block2",
  "finalsight-core",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "finalsight-overlay-x11"
-version = "0.1.0-dev.4"
+version = "0.1.0-dev.5"
 dependencies = [
  "arboard",
  "finalsight-core",

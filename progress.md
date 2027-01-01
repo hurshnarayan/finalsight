@@ -5,7 +5,7 @@ Updated 2027-01-01.
 ## Current state
 
 - **Objective.** Complete scrollable macOS rendering and prepare experimental Wayland. X11 stays compile-only.
-- **Branch and version.** `experiment/wayland-port` prepares the `v0.1.0-dev.4` Linux development prerelease (`Cargo.toml` workspace version `0.1.0-dev.4`) with automated `amd64`/`arm64` `.deb` and `.tar.gz` CI packaging.
+- **Branch and version.** `experiment/wayland-port` prepares the `v0.1.0-dev.5` Linux development prerelease (`Cargo.toml` workspace version `0.1.0-dev.5`) with automated `amd64`/`arm64` `.deb` and `.tar.gz` CI packaging.
 - **Complete.** M0 scaffolding, config schema, locked task recipes, canonical agent rules, build-channel smoke test, release policy, and benchmark and failure record formats. The service policy permits local or hosted solutions according to product fit and documented data handling. No service was added.
 - **Git workflow.** [AGENTS.md](AGENTS.md#git-authorization-and-authorship) requires separate authorization for each Git mutation and preserves human authorship and existing Git identity settings. Claude, Gemini and Qwen point to the same rules.
 - **M1.** The shared contracts, JSON config and hotkey defaults are implemented. First run creates `config.json` beside the binary. `lens --check` prints `no backend` and adds mock status when configured. Backend crates are still stubs.

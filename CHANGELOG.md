@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.1.0-dev.5] - 2027-01-01
+
+### Fixed
+
+- Refactored `crates/overlay-x11/src/stealth.rs` synchronous D-Bus helper to pass target metadata via `DbusTarget`, resolving `-D clippy::too-many-arguments` on Linux CI runners (`x86_64` and `aarch64`).
+
 ## [0.1.0-dev.4] - 2027-01-01
 
 ### Added

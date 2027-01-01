@@ -14,14 +14,14 @@ You don't need to `git pull` inside an existing clone to install or test a relea
 
 - **Ubuntu (`apt` one-liner with prebuilt `.deb`, zero Rust needed):**
   ```sh
-  curl -fLO https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.4/finalsight-dev_0.1.0-dev.4_$(dpkg --print-architecture).deb
-  sudo apt install ./finalsight-dev_0.1.0-dev.4_$(dpkg --print-architecture).deb
+  curl -fLO https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.5/finalsight-dev_0.1.0-dev.5_$(dpkg --print-architecture).deb
+  sudo apt install ./finalsight-dev_0.1.0-dev.5_$(dpkg --print-architecture).deb
   ```
-- **Fedora / `niri` / portable binary (`x86_64` or `aarch64`):** Download `finalsight-0.1.0-dev.4-<target>.tar.gz` from the release page, extract, and run `./finalsight --check`.
-- **Source release tarball (`v0.1.0-dev.4`, fallback):**
+- **Fedora / `niri` / portable binary (`x86_64` or `aarch64`):** Download `finalsight-0.1.0-dev.5-<target>.tar.gz` from the release page, extract, and run `./finalsight --check`.
+- **Source release tarball (`v0.1.0-dev.5`, fallback):**
   ```sh
-  curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.4/finalsight-0.1.0-dev.4-linux-source.tar.gz | tar -xz
-  cd finalsight-0.1.0-dev.4-linux-source
+  curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.5/finalsight-0.1.0-dev.5-linux-source.tar.gz | tar -xz
+  cd finalsight-0.1.0-dev.5-linux-source
   mise exec -- just linux install   # Ubuntu (builds .deb, runs apt install, enables GNOME extension)
   # or on Fedora / niri: mise exec -- just linux run
   ```

@@ -14,6 +14,31 @@ const MUTTER_EXCLUSION_SERVICE: &CStr = c"org.gnome.Mutter.CaptureExclusion";
 const MUTTER_EXCLUSION_PATH: &CStr = c"/org/gnome/Mutter/CaptureExclusion";
 const DBUS_PROPS_IFACE: &CStr = c"org.freedesktop.DBus.Properties";
 
+#[derive(Clone, Copy)]
+struct DbusTarget {
+    bus_name: &'static CStr,
+    path: &'static CStr,
+    iface: &'static CStr,
+}
+
+const CURSOR_STEALTH_TARGET: DbusTarget = DbusTarget {
+    bus_name: CURSOR_SERVICE,
+    path: CURSOR_PATH,
+    iface: STEALTH_IFACE,
+};
+
+const MUTTER_CALL_TARGET: DbusTarget = DbusTarget {
+    bus_name: MUTTER_EXCLUSION_SERVICE,
+    path: MUTTER_EXCLUSION_PATH,
+    iface: MUTTER_EXCLUSION_SERVICE,
+};
+
+const MUTTER_PROPS_TARGET: DbusTarget = DbusTarget {
+    bus_name: MUTTER_EXCLUSION_SERVICE,
+    path: MUTTER_EXCLUSION_PATH,
+    iface: DBUS_PROPS_IFACE,
+};
+
 const EXTENSION_UUID: &str = "finalsight-cursor@hurshnarayan.github.io";
 const CALL_NO_AUTO_START: c_int = 1;
 
@@ -41,24 +66,22 @@ impl BusConn {
 
     fn call_sync(
         &self,
-        bus_name: &CStr,
-        path: &CStr,
-        iface: &CStr,
+        target: DbusTarget,
         method: &CStr,
         params: *mut c_void,
-        reply_type: *const c_char,
+        reply_type: &CStr,
         timeout_ms: c_int,
     ) -> Option<NonNull<c_void>> {
         // SAFETY: Connection and CStr parameters are valid and live through the synchronous call.
         let reply = unsafe {
             g_dbus_connection_call_sync(
                 self.0.as_ptr(),
-                bus_name.as_ptr(),
-                path.as_ptr(),
-                iface.as_ptr(),
+                target.bus_name.as_ptr(),
+                target.path.as_ptr(),
+                target.iface.as_ptr(),
                 method.as_ptr(),
                 params,
-                reply_type,
+                reply_type.as_ptr(),
                 CALL_NO_AUTO_START,
                 timeout_ms,
                 null_mut(),
@@ -97,15 +120,9 @@ impl Layer3Exclusion {
                 effective: false,
             };
         };
-        let Some(call_reply) = conn.call_sync(
-            MUTTER_EXCLUSION_SERVICE,
-            MUTTER_EXCLUSION_PATH,
-            MUTTER_EXCLUSION_SERVICE,
-            c"ExcludeClient",
-            null_mut(),
-            c"()".as_ptr(),
-            350,
-        ) else {
+        let Some(call_reply) =
+            conn.call_sync(MUTTER_CALL_TARGET, c"ExcludeClient", null_mut(), c"()", 350)
+        else {
             return Self {
                 _conn: None,
                 effective: false,
@@ -123,15 +140,8 @@ impl Layer3Exclusion {
             )
         };
         let effective = if !args.is_null() {
-            if let Some(prop_reply) = conn.call_sync(
-                MUTTER_EXCLUSION_SERVICE,
-                MUTTER_EXCLUSION_PATH,
-                DBUS_PROPS_IFACE,
-                c"Get",
-                args,
-                c"(v)".as_ptr(),
-                350,
-            ) {
+            if let Some(prop_reply) = conn.call_sync(MUTTER_PROPS_TARGET, c"Get", args, c"(v)", 350)
+            {
                 let mut boxed: *mut c_void = null_mut();
                 // SAFETY: GLib validated reply signature is `(v)`.
                 unsafe {
@@ -206,12 +216,10 @@ impl GnomeStealthClient {
             return false;
         }
         let Some(reply) = self.conn.call_sync(
-            CURSOR_SERVICE,
-            CURSOR_PATH,
-            STEALTH_IFACE,
+            CURSOR_STEALTH_TARGET,
             c"RegisterClient",
             params,
-            c"(b)".as_ptr(),
+            c"(b)",
             350,
         ) else {
             return false;
@@ -228,15 +236,10 @@ impl GnomeStealthClient {
     pub fn set_auto_hide(&self, enabled: bool) {
         // SAFETY: `(b)` takes one gboolean (`c_int`).
         let params = unsafe { g_variant_new(c"(b)".as_ptr(), c_int::from(enabled)) };
-        if let Some(reply) = self.conn.call_sync(
-            CURSOR_SERVICE,
-            CURSOR_PATH,
-            STEALTH_IFACE,
-            c"SetAutoHide",
-            params,
-            c"()".as_ptr(),
-            250,
-        ) {
+        if let Some(reply) =
+            self.conn
+                .call_sync(CURSOR_STEALTH_TARGET, c"SetAutoHide", params, c"()", 250)
+        {
             // SAFETY: Release empty tuple reply.
             unsafe { g_variant_unref(reply.as_ptr()) };
         }
@@ -246,12 +249,10 @@ impl GnomeStealthClient {
         // SAFETY: `(b)` takes one gboolean (`c_int`).
         let params = unsafe { g_variant_new(c"(b)".as_ptr(), c_int::from(active)) };
         if let Some(reply) = self.conn.call_sync(
-            CURSOR_SERVICE,
-            CURSOR_PATH,
-            STEALTH_IFACE,
+            CURSOR_STEALTH_TARGET,
             c"SetLayer3Active",
             params,
-            c"()".as_ptr(),
+            c"()",
             250,
         ) {
             // SAFETY: Release empty tuple reply.
@@ -266,12 +267,10 @@ impl GnomeStealthClient {
         // SAFETY: `(s)` takes one NUL-terminated C string.
         let params = unsafe { g_variant_new(c"(s)".as_ptr(), c_kind.as_ptr()) };
         if let Some(reply) = self.conn.call_sync(
-            CURSOR_SERVICE,
-            CURSOR_PATH,
-            STEALTH_IFACE,
+            CURSOR_STEALTH_TARGET,
             c"SetCaptureKindHint",
             params,
-            c"()".as_ptr(),
+            c"()",
             250,
         ) {
             // SAFETY: Release empty tuple reply.
@@ -282,15 +281,9 @@ impl GnomeStealthClient {
     pub fn peek(&self, seconds: u32) -> Option<bool> {
         // SAFETY: `(u)` takes one guint32 (`c_uint`).
         let params = unsafe { g_variant_new(c"(u)".as_ptr(), seconds as c_uint) };
-        let reply = self.conn.call_sync(
-            CURSOR_SERVICE,
-            CURSOR_PATH,
-            STEALTH_IFACE,
-            c"Peek",
-            params,
-            c"(b)".as_ptr(),
-            350,
-        )?;
+        let reply = self
+            .conn
+            .call_sync(CURSOR_STEALTH_TARGET, c"Peek", params, c"(b)", 350)?;
         let mut peeking: c_int = 0;
         // SAFETY: `(b)` validated by GIO.
         unsafe {
@@ -307,12 +300,10 @@ impl GnomeStealthClient {
         repair_hint: Option<String>,
     ) -> GnomeStealthState {
         let Some(reply) = self.conn.call_sync(
-            CURSOR_SERVICE,
-            CURSOR_PATH,
-            STEALTH_IFACE,
+            CURSOR_STEALTH_TARGET,
             c"GetState",
             null_mut(),
-            c"(bssbsbb)".as_ptr(),
+            c"(bssbsbb)",
             300,
         ) else {
             return GnomeStealthState {
@@ -408,12 +399,10 @@ pub fn repair_gnome_extension(allow_user_override: bool) -> Result<bool, String>
     if BusConn::session()
         .and_then(|conn| {
             conn.call_sync(
-                CURSOR_SERVICE,
-                CURSOR_PATH,
-                STEALTH_IFACE,
+                CURSOR_STEALTH_TARGET,
                 c"GetState",
                 null_mut(),
-                c"(bssbsbb)".as_ptr(),
+                c"(bssbsbb)",
                 200,
             )
             .map(|r| unsafe { g_variant_unref(r.as_ptr()) })
