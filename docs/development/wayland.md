@@ -21,10 +21,16 @@ Add these entries inside your existing `binds` block and run `niri validate`. Us
 Ctrl+Shift+Space { spawn "/path/to/finalsight" "capture"; }
 Ctrl+Shift+Return { spawn "/path/to/finalsight" "send"; }
 Ctrl+Shift+A { spawn "/path/to/finalsight" "copy"; }
+Ctrl+Shift+P { spawn "/path/to/finalsight" "preview"; }
 Ctrl+Shift+BackSpace { spawn "/path/to/finalsight" "drop-last"; }
 Ctrl+Shift+N { spawn "/path/to/finalsight" "reset"; }
 Alt+Shift+X { spawn "/path/to/finalsight" "hide"; }
 Ctrl+Shift+C { spawn "/path/to/finalsight" "click-through"; }
+Ctrl+Shift+O { spawn "/path/to/finalsight" "opacity-toggle"; }
+Ctrl+Shift+Minus { spawn "/path/to/finalsight" "opacity-dec"; }
+Ctrl+Shift+Equal { spawn "/path/to/finalsight" "opacity-inc"; }
+Ctrl+Alt+J { spawn "/path/to/finalsight" "scroll-down"; }
+Ctrl+Alt+K { spawn "/path/to/finalsight" "scroll-up"; }
 Ctrl+Shift+Q { spawn "/path/to/finalsight" "quit"; }
 ```
 

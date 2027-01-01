@@ -67,6 +67,6 @@ The macOS panel sets `NSWindow.sharingType = .none`. Apple describes this value 
 
 ### Wayland and GNOME limitations
 
-Wayland recording visibility depends on the compositor, its rules, and the capture source. Linux capture exclusion still needs desktop verification. [Wayland architecture](ARCHITECTURE.md#wayland)
+On **niri**, compositor layer rules (`block-out-from "screen-capture" kind="hide"`) exclude the overlay from recordings. On **Ubuntu and Fedora GNOME**, stock Mutter provides no client exclusion flag, so Finalsight ships a 3-layer defense via its bundled GNOME extension: capture auto-hide + `Ctrl+Shift+V` Peek (`Layer 1`, Wayland and X11), stage-only paint exclusion for area shares and `Print Screen` (`Layer 2`, Wayland), and optional patched-Mutter `org.gnome.Mutter.CaptureExclusion` (`Layer 3`). See [shortcuts.md](shortcuts.md) and [Wayland architecture](ARCHITECTURE.md#wayland). Live Linux desktop acceptance is pending.
 
 Development previews are available on [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases). See [AGENTS.md](AGENTS.md) for development rules, [ARCHITECTURE.md](ARCHITECTURE.md) for platform decisions, and [RELEASE_POLICY.md](RELEASE_POLICY.md) for the proposed install channels and release checks.

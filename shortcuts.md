@@ -1,26 +1,39 @@
 # Finalsight keyboard shortcuts
 
-On macOS, Ctrl is Control and the default Hide key uses Option. On Ubuntu GNOME, approve Finalsight’s shortcut request when it appears. **Settings → Shortcuts** shows the combinations GNOME assigned. Older versions of GNOME can use [Ubuntu custom shortcuts](linux-installation-readme.md#keyboard-shortcuts).
+On macOS, `Ctrl` is Control and the default Hide key uses `Option`. On Ubuntu and Fedora GNOME, approve Finalsight’s shortcut request when it appears (**Settings → Shortcuts** shows the combinations GNOME assigned). On older GNOME versions or **niri**, bind keys directly to the CLI commands below (`finalsight-dev <command>` or `finalsight <command>`). See also [Ubuntu custom shortcuts](linux-installation-readme.md#keyboard-shortcuts) and [Wayland setup](docs/development/wayland.md).
 
-| Default | Action | Config key |
-| --- | --- | --- |
-| Ctrl+Shift+Space | Take a screenshot and buffer it in memory | `hotkeys.capture` |
-| Ctrl+Shift+Enter | Solve with the buffered screenshots | `hotkeys.send` |
-| Ctrl+Shift+P | Open or close screenshot Preview | `hotkeys.preview` |
-| Ctrl+Shift+Backspace | Drop the newest screenshot | `hotkeys.dropLast` |
-| Ctrl+Shift+N | Clear the screenshots and answer | `hotkeys.newSession` |
-| Shift+Option+X (macOS), Shift+Alt+X (GNOME) | Hide or restore Finalsight immediately | `hotkeys.hide` |
-| Ctrl+Shift+C | Toggle between scroll and click-through | `hotkeys.toggleClickThrough` |
-| Ctrl+Shift+O | Toggle between 10% transparent mode and your normal opacity | `hotkeys.toggleOpacity` |
-| Ctrl+Shift+Minus | Decrease glass opacity by 5% (down to 5%) | `hotkeys.opacityDec` |
-| Ctrl+Shift+Equal | Increase glass opacity by 5% (up to 100%) | `hotkeys.opacityInc` |
-| Ctrl+Shift+V | Peek overlay for 5 seconds during monitor share | `hotkeys.peek` |
-| Ctrl+Shift+A | Copy the most recent complete code block | `hotkeys.copy` |
-| Ctrl+Alt+H | Preview previous, Settings previous, or close the menu | `hotkeys.vimLeft` |
-| Ctrl+Alt+J | Preview next, Settings next, or scroll down | `hotkeys.vimDown` |
-| Ctrl+Alt+K | Preview previous, Settings previous, or scroll up | `hotkeys.vimUp` |
-| Ctrl+Alt+L | Preview next, Settings next, or open Preview | `hotkeys.vimRight` |
-| Ctrl+Shift+Q | Quit Finalsight | `hotkeys.quit` |
+## Shortcut list
+
+| Default | Action | Linux command | Config key |
+| --- | --- | --- | --- |
+| `Ctrl+Shift+Space` | Take a screenshot and buffer it in memory | `capture` | `hotkeys.capture` |
+| `Ctrl+Shift+Enter` | Solve with the buffered screenshots (retry if failed) | `send` | `hotkeys.send` |
+| `Ctrl+Shift+P` | Open or close screenshot Preview | `preview` | `hotkeys.preview` |
+| `Ctrl+Shift+Backspace` | Drop the newest screenshot | `drop-last` | `hotkeys.dropLast` |
+| `Ctrl+Shift+N` | Clear the screenshots and answer | `reset` | `hotkeys.newSession` |
+| `Shift+Option+X` (macOS), `Shift+Alt+X` (GNOME) | Hide or restore Finalsight immediately | `hide` (also `show`, `dismiss`) | `hotkeys.hide` |
+| `Ctrl+Shift+C` | Toggle between scroll and click-through | `click-through` | `hotkeys.toggleClickThrough` |
+| `Ctrl+Shift+O` | Toggle between 10% transparent mode and your normal opacity | `opacity-toggle` | `hotkeys.toggleOpacity` |
+| `Ctrl+Shift+Minus` | Decrease glass opacity by 5% (down to 5%) | `opacity-dec` | `hotkeys.opacityDec` |
+| `Ctrl+Shift+Equal` | Increase glass opacity by 5% (up to 100%) | `opacity-inc` | `hotkeys.opacityInc` |
+| `Ctrl+Shift+V` | Peek overlay for 5 seconds during monitor share (GNOME) | `peek` | `hotkeys.peek` |
+| `Ctrl+Shift+A` | Copy the most recent complete code block | `copy` | `hotkeys.copy` |
+| `Ctrl+Alt+H` | Preview previous, Settings previous, or close menu | `nav-left` | `hotkeys.vimLeft` |
+| `Ctrl+Alt+J` | Preview next, Settings next, or scroll down | `nav-down` | `hotkeys.vimDown` |
+| `Ctrl+Alt+K` | Preview previous, Settings previous, or scroll up | `nav-up` | `hotkeys.vimUp` |
+| `Ctrl+Alt+L` | Preview next, Settings next, or open Preview | `nav-right` | `hotkeys.vimRight` |
+| `Ctrl+Shift+Q` | Quit Finalsight | `quit` | `hotkeys.quit` |
+
+Additional Linux control socket / CLI commands (for GNOME custom shortcuts or niri bindings):
+
+| Command | What it does |
+| --- | --- |
+| `cancel` | Cancel an active inference request |
+| `settings` | Show the overlay and open Settings |
+| `show` / `dismiss` | Force-show the overlay (enabling clicks) / return from Preview or Settings to Solver |
+| `scroll-up` / `scroll-down` | Scroll the response tray up or down |
+| `preview-prev` / `preview-next` / `preview-delete` | Cycle or delete shots while Preview is open |
+| `set-key` / `clear-key` | Store or clear the manual API key (`0600` `lens.key`) |
 
 ## Preview
 
