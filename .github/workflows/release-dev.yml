@@ -1,0 +1,119 @@
+name: Build and Upload Linux Dev Release (.deb + .tar.gz)
+
+on:
+  push:
+    tags:
+      - 'v*-dev*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to build and attach Linux packages to
+        required: false
+        default: 'v0.1.0-dev.2'
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build ${{ matrix.arch }} (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            arch: amd64
+          - runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Install Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libglib2.0-dev dpkg file
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: '1.100.1'
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+
+      - name: Set up just
+        uses: taiki-e/install-action@just
+        with:
+          tool: just@1.59.0
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+
+      - name: Run formatting, lint, tests, and inference smoke check
+        run: |
+          just fmt-check
+          just check
+          cargo clippy --locked --workspace --features finalsight/experimental --all-targets -- -D warnings
+          cargo test --locked --workspace --features finalsight/experimental
+          just smoke-inference
+
+      - name: Build experimental Linux binary and packages (.deb + .tar.gz)
+        run: |
+          CARGO_BUILD_TARGET=${{ matrix.target }} just build-experimental
+          just package-ubuntu ${{ matrix.target }} target/experimental/${{ matrix.target }}/release/finalsight
+          just package-wayland ${{ matrix.target }} target/experimental/${{ matrix.target }}/release/finalsight
+          ls -lh dist/
+
+      - name: Upload built packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-dist-${{ matrix.arch }}
+          path: |
+            dist/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error
+
+  publish-release:
+    name: Publish Linux assets & checksums
+    needs: build-linux
+    if: ${{ startsWith(github.ref, 'refs/tags/') || inputs.tag != '' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out target ref
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag != '' && inputs.tag || github.ref }}
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist-in
+
+      - name: Assemble release bundle and SHA256SUMS.txt
+        run: |
+          TAG="${{ inputs.tag != '' && inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          mkdir -p upload
+          find dist-in -type f \( -name '*.deb' -o -name '*.tar.gz' \) -exec mv -t upload {} +
+          git archive --format=tar.gz --prefix="finalsight-${VER}-linux-source/" -o "upload/finalsight-${VER}-linux-source.tar.gz" HEAD
+          (cd upload && sha256sum * > SHA256SUMS.txt)
+          ls -lh upload/
+          cat upload/SHA256SUMS.txt
+
+      - name: Upload to GitHub Pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ inputs.tag != '' && inputs.tag || github.ref_name }}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" --clobber upload/*
+          else
+            gh release create "$TAG" --prerelease --title "Finalsight $TAG (Linux Pre-release)" --generate-notes upload/*
+          fi

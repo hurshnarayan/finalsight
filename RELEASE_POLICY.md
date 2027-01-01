@@ -53,7 +53,7 @@ Use GitHub Releases as the source for versioned downloads and checksums. Mark de
 
 | Platform | Stable | Development |
 | --- | --- | --- |
-| macOS Homebrew tap | `brew install --cask hurshnarayan/tap/finalsight` | `brew install --cask hurshnarayan/tap/finalsight-dev` |
+| macOS Homebrew tap | `brew install --cask hurshnarayan/tap/finalsight` | `brew install hurshnarayan/tap/finalsight-dev` |
 | Ubuntu APT repository | `sudo apt install finalsight` | `sudo apt install finalsight-dev` |
 
 These are proposed install commands. Each macOS cask should pin the SHA-256 and version for its release asset. Ship signed and notarized app bundles with separate stable and development bundle identifiers and settings paths. A private development package can be evaluated locally while signing and desktop acceptance are pending. [Homebrew taps](https://docs.brew.sh/Taps) · [Apple notarization](https://developer.apple.com/documentation/security/notarizing_macos_software_before_distribution)

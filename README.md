@@ -8,24 +8,26 @@ mise exec -- just run --check
 
 finalsight is a desktop overlay for users who want an algorithm explanation and C++ example for a problem shown on a web page. It buffers captures in memory and streams a response to a scrollable panel. The experimental Linux build supports a GNOME Wayland path and a niri path. Linux desktop acceptance is pending.
 
-## Fast install (no `git pull`)
+## Fast install (`apt`, binary tarball, or source — no `git pull`)
 
-You don't need to `git pull` inside an existing clone to install or try a release from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
+You don't need to `git pull` inside an existing clone to install or test a release from [GitHub Releases](https://github.com/hurshnarayan/finalsight/releases):
 
-- **When a release attaches a `.deb` asset (one-command `apt`, no Rust needed):**
+- **Ubuntu (`apt` one-liner with prebuilt `.deb`, zero Rust needed):**
   ```sh
-  curl -fLO https://github.com/hurshnarayan/finalsight/releases/download/<tag>/finalsight-dev_<ver>_$(dpkg --print-architecture).deb
-  sudo apt install ./finalsight-dev_<ver>_$(dpkg --print-architecture).deb
+  curl -fLO https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.2/finalsight-dev_0.1.0-dev.2_$(dpkg --print-architecture).deb
+  sudo apt install ./finalsight-dev_0.1.0-dev.2_$(dpkg --print-architecture).deb
   ```
-- **From a GitHub source release tarball (`v0.1.0-dev.2`, Ubuntu / Fedora / niri):**
+- **Fedora / `niri` / portable binary (`x86_64` or `aarch64`):** Download `finalsight-<ver>-<target>.tar.gz` from the release page, extract, and run `./finalsight --check`.
+- **Source release tarball (`v0.1.0-dev.2`, fallback):**
   ```sh
   curl -fsSL https://github.com/hurshnarayan/finalsight/releases/download/v0.1.0-dev.2/finalsight-0.1.0-dev.2-linux-source.tar.gz | tar -xz
   cd finalsight-0.1.0-dev.2-linux-source
   mise exec -- just linux install   # Ubuntu (builds .deb, runs apt install, enables GNOME extension)
   # or on Fedora / niri: mise exec -- just linux run
   ```
+- **macOS (`brew`):** `brew install hurshnarayan/tap/finalsight-dev`
 
-*(Prebuilt `.deb` packages require building on Linux or Linux CI, so source-only tags like `v0.1.0-dev.2` use the source archive above; on macOS, download the prebuilt `lens-*.tar.gz` binary archive directly without compiling.)*
+*(GitHub Actions builds `.deb` (`amd64` + `arm64`) and `.tar.gz` Linux packages automatically for `-dev` release tags on `experiment/wayland-port`.)*
 
 ## The LLM way (let an AI agent set it up for you)
 
