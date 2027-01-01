@@ -120,13 +120,14 @@ impl MacCapture {
                 })
                 .ok_or_else(|| Error::new("The selected display is no longer available"))?;
             let mut own_windows = Vec::new();
-            let mut bounds = window.map(|rect| {
+            let mut explicit_region = window.map(|rect| {
                 NSRect::new(
                     NSPoint::new(f64::from(rect.x), f64::from(rect.y)),
                     NSSize::new(f64::from(rect.width), f64::from(rect.height)),
                 )
             });
             let screen = CGDisplayBounds(display_id);
+            let mut foreground_frames = Vec::new();
             for window in (0..windows.count()).map(|index| windows.objectAtIndex(index)) {
                 // SAFETY: ScreenCaptureKit owns the window metadata and returns retained owning applications.
                 let (pid, frame, layer) = unsafe {
@@ -138,17 +139,19 @@ impl MacCapture {
                 };
                 if pid == Some(std::process::id() as i32) {
                     own_windows.push(window);
-                } else if bounds.is_none()
+                } else if explicit_region.is_none()
                     && pid.is_some()
                     && pid == foreground
                     && layer == 0
-                    && region_on_display(screen, frame).is_some()
                 {
-                    bounds = Some(frame);
+                    foreground_frames.push(frame);
                 }
             }
             let excluded = NSArray::from_retained_slice(&own_windows);
-            let region = bounds.and_then(|rect| region_on_display(screen, rect));
+            let region = explicit_region
+                .take()
+                .and_then(|rect| region_on_display(screen, rect))
+                .or_else(|| select_foreground_region(screen, foreground_frames.into_iter()));
             let width = CGDisplayPixelsWide(display_id);
             let height = CGDisplayPixelsHigh(display_id);
             if width == 0 || height == 0 || screen.size.width <= 0.0 || screen.size.height <= 0.0 {
@@ -197,6 +200,27 @@ impl Capture for MacCapture {
     }
 }
 
+fn select_foreground_region(
+    display: NSRect,
+    frames: impl Iterator<Item = NSRect>,
+) -> Option<NSRect> {
+    let mut best: Option<(f64, NSRect)> = None;
+    for frame in frames {
+        let Some(clipped) = region_on_display(display, frame) else {
+            continue;
+        };
+        // Skip fullscreen toolbar strips and tiny floating helper surfaces in favor of main content.
+        if clipped.size.width < 120.0 || clipped.size.height < 120.0 {
+            continue;
+        }
+        let area = clipped.size.width * clipped.size.height;
+        if best.map_or(true, |(best_area, _)| area > best_area) {
+            best = Some((area, clipped));
+        }
+    }
+    best.map(|(_, rect)| rect)
+}
+
 fn region_on_display(display: NSRect, region: NSRect) -> Option<NSRect> {
     let left = display.origin.x.max(region.origin.x);
     let top = display.origin.y.max(region.origin.y);
@@ -222,6 +246,19 @@ mod tests {
         assert_eq!(region_on_display(display, window), Some(clipped));
         let off_display = NSRect::new(NSPoint::new(100.0, 100.0), NSSize::new(600.0, 500.0));
         assert!(region_on_display(display, off_display).is_none());
+    }
+
+    #[test]
+    fn foreground_region_prefers_main_content_over_fullscreen_nav_bar_or_helper() {
+        let display = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1920.0, 1080.0));
+        let nav_bar = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1920.0, 88.0));
+        let helper = NSRect::new(NSPoint::new(3.0, 1034.0), NSSize::new(175.0, 43.0));
+        let content = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1920.0, 1080.0));
+        let selected = select_foreground_region(display, [nav_bar, helper, content].into_iter());
+        assert_eq!(selected, Some(content));
+
+        let toolbar_only = select_foreground_region(display, [nav_bar, helper].into_iter());
+        assert!(toolbar_only.is_none());
     }
 
     #[test]
